@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pump Battery</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #1b1f24; --muted: #5d6673; --grid: #e3e6ea;
+  --cell: #2a6fdb; --ocv: #8fb3ee; --fw: #d9822b; --cut: #c93c3c; --ok: #2e8b57; --warn: #c98a00;
+  --border: #dde1e6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111418; --panel: #1a1e24; --ink: #e6e9ed; --muted: #98a2ae; --grid: #2a3038;
+    --cell: #6ea0f5; --ocv: #3d5f99; --fw: #f0a050; --cut: #ef6b6b; --ok: #5cc28a; --warn: #e3b341;
+    --border: #2a3038;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1200px; margin: 0 auto; padding: 16px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 12px; }
+h1 { font-size: 18px; margin: 0; }
+.sub { color: var(--muted); }
+.pill { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.tile { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+.tile .k { color: var(--muted); font-size: 12px; }
+.tile .v { font-size: 22px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.tile .s { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 8px; }
+@media (max-width: 480px) { .grid { grid-template-columns: 1fr; } }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+.card h2 { font-size: 13px; margin: 0 0 4px; font-weight: 600; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+.legend i { display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin-right: 4px; border-radius: 2px; }
+canvas { width: 100%; height: 200px; display: block; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+button, input { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--border);
+  border-radius: 6px; padding: 5px 10px; }
+button { cursor: pointer; }
+button:hover { border-color: var(--muted); }
+input[type=number] { width: 70px; }
+.sep { width: 1px; height: 24px; background: var(--border); }
+pre { margin: 0; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap;
+  word-break: break-all; color: var(--muted); max-height: 220px; overflow: auto; }
+.power { display: flex; align-items: center; gap: 14px; background: var(--panel); border: 1px solid var(--border);
+  border-left: 6px solid var(--muted); border-radius: 8px; padding: 10px 14px; margin-bottom: 8px; }
+.power .icon { font-size: 26px; line-height: 1; width: 32px; text-align: center; }
+.power .what { font-size: 18px; font-weight: 600; }
+.power .why { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.power.batt { border-left-color: var(--warn); }
+.power.chg  { border-left-color: var(--ok); }
+.power.usb  { border-left-color: var(--cell); }
+.alarms { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; background: var(--panel);
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; }
+.alarms .lbl { color: var(--muted); font-size: 12px; margin-right: 4px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; border: 1px solid; }
+.chip small { font-weight: 400; opacity: .85; }
+.chip.stop { color: var(--cut); border-color: var(--cut); }
+.chip.warn { color: var(--warn); border-color: var(--warn); }
+.none { color: var(--ok); font-size: 13px; }
+#msg { color: var(--cut); font-size: 12px; }
+#msg:empty { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Pump battery</h1>
+    <span class="sub" id="build">waiting for the firmware…</span>
+    <span class="pill" id="state">?</span>
+  </header>
+
+  <div class="power" id="power">
+    <div class="icon" id="p_icon">·</div>
+    <div><div class="what" id="p_what">Waiting for samples…</div><div class="why" id="p_why"></div></div>
+  </div>
+
+  <div class="tiles">
+    <div class="tile"><div class="k">Cell voltage</div><div class="v" id="t_v">–</div><div class="s" id="t_ocv"></div></div>
+    <div class="tile"><div class="k">Firmware reads</div><div class="v" id="t_fwv">–</div><div class="s" id="t_fwpct"></div></div>
+    <div class="tile"><div class="k">Cell charge</div><div class="v" id="t_soc">–</div><div class="s" id="t_mah"></div></div>
+    <div class="tile"><div class="k">Current</div><div class="v" id="t_ma">–</div><div class="s">+ charging, − draining</div></div>
+    <div class="tile"><div class="k">Firmware says left</div><div class="v" id="t_left">–</div><div class="s" id="t_true"></div></div>
+    <div class="tile"><div class="k">VSYS (what the pump runs on)</div><div class="v" id="t_vsys">–</div><div class="s" id="t_steps"></div></div>
+  </div>
+
+  <div class="alarms" id="alarms"><span class="lbl">Active alarms</span><span class="none">–</span></div>
+
+  <div class="controls">
+    <button data-cmd="go">▶ Go</button>
+    <button data-cmd="pause">❚❚ Pause</button>
+    <span class="sep"></span>
+    <label>State of charge <input type="number" id="soc" min="0" max="100" value="30"> %</label>
+    <button id="setsoc">Set</button>
+    <button data-cmd="soc" data-arg="100">100 %</button>
+    <button data-cmd="soc" data-arg="30">30 %</button>
+    <button data-cmd="soc" data-arg="7">7 %</button>
+    <span class="sep"></span>
+    <button data-cmd="restore">Plug USB in</button>
+    <button data-cmd="outage">Unplug USB</button>
+    <span class="sep"></span>
+    <span>Charge at</span>
+    <button data-cmd="ichg" data-arg="64">64 mA</button>
+    <button data-cmd="ichg" data-arg="512">512 mA</button>
+    <button data-cmd="ichg" data-arg="2048">2 A</button>
+    <button data-cmd="ichg" data-arg="0">off</button>
+    <span id="msg"></span>
+  </div>
+
+  <div class="grid">
+    <div class="card"><h2>Voltage</h2>
+      <div class="legend"><span><i style="background:var(--cell)"></i>cell terminal</span>
+        <span><i style="background:var(--ocv)"></i>open circuit</span>
+        <span><i style="background:var(--fw)"></i>firmware's VSYS reading</span>
+        <span><i style="background:var(--cut)"></i>3.45 V cutoff</span></div>
+      <canvas id="c_v"></canvas></div>
+    <div class="card"><h2>State of charge</h2>
+      <div class="legend"><span><i style="background:var(--cell)"></i>cell (model)</span>
+        <span><i style="background:var(--fw)"></i>firmware's estimate</span></div>
+      <canvas id="c_soc"></canvas></div>
+    <div class="card"><h2>Current</h2>
+      <div class="legend"><span><i style="background:var(--cell)"></i>battery current, mA</span></div>
+      <canvas id="c_ma"></canvas></div>
+    <div class="card"><h2>Time left</h2>
+      <div class="legend"><span><i style="background:var(--fw)"></i>firmware's estimate (to cutoff)</span>
+        <span><i style="background:var(--cell)"></i>charge ÷ actual draw (to empty)</span></div>
+      <canvas id="c_left"></canvas></div>
+  </div>
+
+  <div class="grid" style="margin-top:8px">
+    <div class="card"><h2>Console (tty0)</h2><pre id="console"></pre></div>
+    <div class="card"><h2>Events</h2><pre id="events"></pre></div>
+  </div>
+</main>
+
+<script>
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let samples = [], events = [], gen = -1, since = -1;
+
+const charts = {
+  c_v:    { series: [["ocv","--ocv"],["v","--cell"],["fw_mv","--fw",1/1000]], ref: [3.45,"--cut"], fmt: v => v.toFixed(2)+" V", pad: 0.05 },
+  c_soc:  { series: [["soc","--cell"],["fw_pct","--fw"]], fixed: [0,100], fmt: v => v.toFixed(0)+" %" },
+  c_ma:   { series: [["ma","--cell"]], fmt: v => v.toFixed(2), zero: true, pad: 0.2 },
+  c_left: { series: [["true_left","--cell"],["fw_left","--fw"]], fmt: v => v.toFixed(0)+" s", zero: true },
+};
+
+function draw(id) {
+  const cfg = charts[id], cv = document.getElementById(id);
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,H);
+  const L = 52, R = 8, T = 6, B = 20, pw = W-L-R, ph = H-T-B;
+  g.font = "11px ui-monospace, Menlo, monospace"; g.fillStyle = css("--muted");
+  if (samples.length < 2) { g.fillText("no samples yet — press Go", L, T+ph/2); return; }
+
+  const t0 = samples[0].t, t1 = samples[samples.length-1].t || 1;
+  let lo = Infinity, hi = -Infinity;
+  for (const s of samples) for (const [k,,sc] of cfg.series) {
+    const v = s[k]; if (v == null) continue; const y = v*(sc||1); lo = Math.min(lo,y); hi = Math.max(hi,y);
+  }
+  if (cfg.ref) { lo = Math.min(lo, cfg.ref[0]); hi = Math.max(hi, cfg.ref[0]); }
+  if (cfg.zero) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+  if (cfg.fixed) [lo, hi] = cfg.fixed;
+  if (!isFinite(lo)) { lo = 0; hi = 1; }
+  if (hi - lo < 1e-6) { hi += 1; lo -= 1; }
+  const p = (hi-lo)*(cfg.pad||0.05); if (!cfg.fixed) { lo -= p; hi += p; }
+  const X = t => L + (t-t0)/Math.max(t1-t0,1e-6)*pw, Y = v => T + (1-(v-lo)/(hi-lo))*ph;
+
+  // grid + y labels
+  g.strokeStyle = css("--grid"); g.lineWidth = 1; g.textAlign = "right"; g.textBaseline = "middle";
+  for (let i = 0; i <= 4; i++) {
+    const v = lo + (hi-lo)*i/4, y = Y(v);
+    g.beginPath(); g.moveTo(L,y); g.lineTo(L+pw,y); g.stroke(); g.fillText(cfg.fmt(v), L-4, y);
+  }
+  // x labels (guest seconds)
+  g.textAlign = "center"; g.textBaseline = "top";
+  for (let i = 0; i <= 4; i++) {
+    const t = t0+(t1-t0)*i/4; g.textAlign = i === 4 ? "right" : "center";
+    g.fillText(t.toFixed(0)+" s", X(t), T+ph+4);
+  }
+
+  // event markers
+  g.strokeStyle = css("--cut"); g.setLineDash([3,3]);
+  for (const [t] of events) if (t >= t0) { g.beginPath(); g.moveTo(X(t),T); g.lineTo(X(t),T+ph); g.stroke(); }
+  g.setLineDash([]);
+  if (cfg.ref) { g.strokeStyle = css(cfg.ref[1]); g.setLineDash([6,4]); g.beginPath();
+    g.moveTo(L,Y(cfg.ref[0])); g.lineTo(L+pw,Y(cfg.ref[0])); g.stroke(); g.setLineDash([]); }
+
+  for (const [k,col,sc] of cfg.series) {
+    g.strokeStyle = css(col); g.lineWidth = 2; g.beginPath(); let pen = false;
+    for (const s of samples) {
+      const v = s[k]; if (v == null) { pen = false; continue; }
+      const x = X(s.t), y = Y(Math.max(lo, Math.min(hi, v*(sc||1))));
+      pen ? g.lineTo(x,y) : g.moveTo(x,y); pen = true;
+    }
+    g.stroke();
+  }
+}
+
+const $ = id => document.getElementById(id);
+const fmtS = s => s == null ? "–" : s >= 120 ? (s/60).toFixed(1)+" min" : s.toFixed(0)+" s";
+
+// From the README's alarm table: which alarms stop delivery.
+const STOPS = new Set(["OCCLUSION","PRESSURE_SENSOR_FAULT","AIR_IN_LINE","DRIVER_FAULT",
+                       "BATTERY_CUTOFF","EMPTY_RESERVOIR"]);
+
+function power(s) {
+  const el = $("power");
+  let cls, icon, what, why;
+  const cur = s.ma;
+  if (!s.usb) {
+    cls = "batt"; icon = "🔋"; what = "On battery";
+    why = `the cell supplies ${(-cur).toFixed(2)} mA · ${s.soc.toFixed(0)} % left`;
+  } else if (cur > 0.01) {
+    cls = "chg"; icon = "⚡"; what = "On USB · charging";
+    why = `${cur.toFixed(0)} mA into the cell · ${s.soc.toFixed(0)} %` + (s.chg ? ` · charger: ${s.chg}` : "");
+  } else if (s.chg === "charge done" || s.soc >= 99.5) {
+    cls = "usb"; icon = "🔌"; what = "On USB · fully charged";
+    why = "USB powers the pump; the cell is idle";
+  } else {
+    cls = "usb"; icon = "🔌"; what = "On USB · not charging";
+    why = (s.chg ? `charger: ${s.chg}` : "no charger fitted") + ` · cell at ${s.soc.toFixed(0)} %`;
+  }
+  el.className = "power " + cls;
+  $("p_icon").textContent = icon; $("p_what").textContent = what; $("p_why").textContent = why;
+}
+
+function alarms(fw) {
+  const list = fw.alarms && fw.alarms !== "none" ? fw.alarms.split(",") : [];
+  const box = $("alarms");
+  if (!fw.alarms) { box.innerHTML = '<span class="lbl">Active alarms</span><span class="none">–</span>'; return; }
+  if (!list.length) { box.innerHTML = '<span class="lbl">Active alarms</span><span class="none">✓ none</span>'; return; }
+  list.sort((a, b) => STOPS.has(b) - STOPS.has(a));
+  box.innerHTML = '<span class="lbl">Active alarms</span>' + list.map(a => STOPS.has(a)
+    ? `<span class="chip stop">⛔ ${a} <small>delivery stopped</small></span>`
+    : `<span class="chip warn">⚠ ${a} <small>warning</small></span>`).join("");
+}
+
+function tiles(d) {
+  const s = samples[samples.length-1], fw = d.fw || {};
+  $("state").textContent = d.state;
+  $("state").style.color = d.state === "Running" ? css("--ok") : css("--muted");
+  if (fw.build) $("build").textContent = `${fw.build} build · firmware t=${fw.t}s · ble=${fw.ble}`;
+  if (!s) return;
+  $("t_v").textContent = s.v.toFixed(3)+" V";
+  $("t_ocv").textContent = s.ocv != null ? `open circuit ${s.ocv.toFixed(3)} V` : "";
+  $("t_fwv").textContent = fw.mv ? (fw.mv/1000).toFixed(3)+" V" : "–";
+  $("t_fwpct").textContent = fw.pct != null ? `${fw.pct} % by its OCV table` : "";
+  $("t_soc").textContent = s.soc.toFixed(1)+" %";
+  $("t_mah").textContent = `${(s.mah*1000).toFixed(1)} µAh left`;
+  $("t_ma").textContent = (s.ma >= 0 ? "+" : "")+s.ma.toFixed(3)+" mA";
+  $("t_left").textContent = fw.left != null ? fmtS(fw.left) : "–";
+  $("t_true").textContent = s.true_left != null ? `at the real draw: ${fmtS(s.true_left)} to empty` : "not draining";
+  power(s);
+  alarms(fw);
+  $("t_vsys").textContent = s.vsys != null ? s.vsys.toFixed(3)+" V" : "–";
+  $("t_steps").textContent = fw.steps != null ? `${fw.steps} steps delivered` : "";
+  $("console").textContent = (d.console || []).join("\n");
+  $("events").textContent = events.map(([t,e]) => `${t.toFixed(1).padStart(7)} s  ${e}`).join("\n") || "none yet";
+}
+
+async function tick() {
+  try {
+    const d = await (await fetch(`/data?since=${since}`)).json();
+    if ($("msg").textContent.startsWith("lost the server")) $("msg").textContent = "";
+    if (d.gen !== gen) { samples = []; since = -1; gen = d.gen; }
+    samples = samples.concat(d.samples).slice(-4000);
+    if (samples.length) since = samples[samples.length-1].t;
+    events = d.events;
+    tiles(d);
+    Object.keys(charts).forEach(draw);
+  } catch (e) { $("msg").textContent = "lost the server: " + e; }
+  setTimeout(tick, 500);
+}
+
+async function send(cmd, arg) {
+  const r = await (await fetch("/", { method: "POST", body: JSON.stringify({ cmd, arg }) })).json();
+  $("msg").textContent = r.ok ? "" : r.out;  // only failures; the page itself shows what changed
+}
+document.querySelectorAll("button[data-cmd]").forEach(b => b.onclick = () => send(b.dataset.cmd, b.dataset.arg));
+$("setsoc").onclick = () => send("soc", $("soc").value);
+window.addEventListener("resize", () => Object.keys(charts).forEach(draw));
+tick();
+</script>
+</body>
+</html>

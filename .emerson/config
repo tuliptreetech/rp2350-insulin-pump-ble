@@ -1,0 +1,4 @@
+# Emerson project configuration: the image this project runs on.
+# Written by 'emerson init' and 'emerson image'. Commit this file.
+docker_image_name=ghcr.io/tuliptreetech/emerson/rp2350w:1.1.1-local
+emerson_project=rp2350w

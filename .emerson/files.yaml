@@ -1,0 +1,21 @@
+# Pulled from ghcr.io/tuliptreetech/emerson/rp2350:1.1.1-local (project 'rp2350') by 'emerson image'.
+# 'emerson load' loads what it names; paths are relative to the project root.
+#
+# Files the 'rp2350' model loads, keyed by the device that loads them.
+# Paths are relative to your project root: the directory holding .emerson/.
+# A slot left commented out keeps the file the image ships.
+
+# your firmware: a UF2 or a raw flash image
+# REQUIRED: point this at your build output.
+/MEM/flash:
+  image: build/pump_vulnerable.bin    # or build/pump_hardened.bin
+
+# a real RP2350 mask-ROM dump; without one a synthetic ROM resets straight into flash
+# The image ships: bootrom.bin
+# /MEM/bootrom:
+#   image: <file>
+
+# a `picotool otp dump` (-e or -r) of a real chip's OTP; without one the rows are synthetic
+# The image ships none.
+# /MEM/otp_data:
+#   image: <file>

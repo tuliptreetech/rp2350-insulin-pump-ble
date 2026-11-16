@@ -1,0 +1,159 @@
+# Pulled from ghcr.io/tuliptreetech/emerson/rp2350:1.1.1-local (project 'rp2350') by 'emerson peripherals pull'.
+# Used in place of the image's own peripherals.yaml while it is at
+# <project root>/.emerson/peripherals.yaml. Edits take effect in sessions
+# started afterwards: 'emerson stop', then 'emerson start'.
+#
+# Available native device kinds, grouped by bus and controller:
+#     i2c: /MEM/i2c0, /MEM/i2c1
+#       bq25890   TI BQ25890 single-cell 5A I2C battery charger with integrated ADC
+#       bq25892   TI BQ25892 single-cell 5A I2C battery charger with integrated ADC
+#       max17043  Maxim MAX17043 single-cell Li-ion fuel gauge, voltage-based state of charge
+#       ssd1306   SSD1306 128x64 monochrome OLED display controller, write-only
+#       tmp102    TI TMP102 12-bit digital temperature sensor, 0.0625 C/LSB
+#       ds3231    Maxim DS3231 temperature-compensated real-time clock with alarms
+#       bq27441   TI BQ27441-G1 single-cell Impedance Track fuel gauge
+#       at24c32   Atmel AT24C32 serial EEPROM, 4 KB, 32-byte pages
+#       at24c256  Atmel AT24C256 serial EEPROM, 32 KB, 64-byte pages
+#       ina219    TI INA219 bidirectional current, voltage and power monitor
+#       ads1115   TI ADS1115 16-bit 4-channel ADC with programmable gain and comparator
+#       slf3x     Sensirion SLF3S-1300F liquid flow sensor
+#     spi: /MEM/spi0, /MEM/spi1
+#       ili9341      ILI9341 240x320 SPI TFT display controller
+#       ssd1680      SSD1680 monochrome e-paper display controller, Waveshare-style panels
+#       ads1292r     TI ADS1292R 2-channel 24-bit ECG/biopotential front end (SPI, DRDY), sensing the simulated heart
+#       mcp4822      Microchip MCP4822 dual 12-bit SPI DAC (2.048 V internal reference); sets the pacing output amplitude
+#       adxl362      Analog Devices ADXL362 micropower 3-axis accelerometer (SPI, INT1), feeling the simulated patient's motion
+#       rf430cl330h  TI RF430CL330H dynamic NFC Type 4 tag (SPI, INTO): 3 KB of NDEF SRAM shared with a reader held over it
+#       zl70102      Microsemi ZL70102 MICS-band implant transceiver with 2.45 GHz wake-up receiver (SPI, IRQ, WU_EN): wandless telemetry radio that loads the supply rail
+#     uart: /MEM/uart0, /MEM/uart1
+#       loopback  Loopback plug: the UART's TX wired back to its RX
+#     adc: /MEM/adc
+#       potentiometer    Linear potentiometer on an ADC input, wiper position set from the host
+#       abp_pressure     Honeywell ABP board-mount pressure sensor, ratiometric analog output
+#       battery_monitor  VBAT straight to an ADC input: its `vin` reads an implant_cell's `rail` (the cell is a /board entry)
+#     pin: /MEM/sio, /MEM/pio0, /MEM/pio1, /MEM/pio2
+#       drv8825        TI DRV8825 stepper motor driver, STEP/DIR microstepping indexer
+#       ws2812         WS2812 (NeoPixel) one-wire addressable RGB LED strip
+#       ts5a3166       TI TS5A3166 SPST normally-open analog switch; IN high connects the pacing output capacitor to the lead
+#       ts5a3159       TI TS5A3159 SPDT analog switch; IN low selects the lead's ring (bipolar), IN high the can (unipolar)
+#       drv5032        TI DRV5032FA omnipolar Hall switch, 20 Hz sampled; push-pull OUT goes low with a magnet over it
+#       tps22860       TI TPS22860 ultra-low-leakage load switch; ON high powers the load (the implant radio's supply), 10-12 nA from the cell
+#       zl70102_wu_en  The GPIO wire to a ZL70102's WU_EN pin: pulses strobe the 2.45 GHz wake-up receiver, a pulse over 1.5 ms starts the core
+#       md1210         Microchip MD1210 MOSFET driver + TC6320 N/P pair: the ultrasound HV pulser (OE/INA/INB in, +/-HV burst onto the transducer)
+#       ad9200         Analog Devices AD9200 10-bit 20 MSPS pipelined ADC: CLK in (rising edge), D0..D9 + OTR out, 3-cycle latency
+#     pin: /MEM/run
+#       tps3839  TI TPS3839 supply supervisor; push-pull RESET goes low when VDD falls below its threshold and stays low 200 ms after it recovers
+#     board: /board
+#       implant_cell    Implant primary cell (Li/CFx, Li/MnO2 or Li/I2, `chemistry:`): the board's supply rail, sagging under quiescent, pacing and named loads
+#       pacing_output   Pacing output stage: DAC-charged output capacitors the pacing switches discharge into the heart's leads
+#       ultrasound_afe  Ultrasound receive chain: MD0100 T/R switch, AD8331 LNA/VGA (50 dB/V on its GAIN pin, from an MCP4822 channel) and AD8310 log-amp envelope detector
+#     world: /world
+#       syringe           Syringe pump mechanism (barrel, plunger, lead screw) a drv8825 turns: offers its displacement and flow
+#       magnet            A magnetic field the host sets (a clinic magnet held over the board): what a drv5032 feels
+#       ultrasound_probe  Single-element mechanical sector probe on a DRV8825-driven rocker, with an optical home flag; its angle picks the line through the tissue
+#     patient: /world/patient
+#       heart         Simulated heart: sinus rhythm, AV conduction, capture, and the leads' electrograms and impedances
+#       body          Simulated patient's body: activity and posture, driving the heart's demand and an implanted accelerometer
+#       magnet        A magnetic field the host sets (a clinic magnet held over the board): what a drv5032 feels
+#       tissue_model  Soft-tissue model (1540 m/s, 0.5 dB/cm/MHz): wire targets, cysts, a needle, a moving wall and seeded speckle; the echo line each pulser fire brings back
+#
+# To attach a device, add an entry under its controller's device-tree path
+# below. Every entry carries a 'name: <label>' and a 'native: <one of the
+# kinds listed above>' - or 'path: <python-file>' instead, for a target
+# written in Python, on the i2c, spi, adc and uart controllers that take
+# one. What else an entry needs depends on the bus its controller was
+# listed under, and on the part:
+#   i2c   address: <hex bus address, e.g. 0x50>
+#   adc   channel: <channel number>
+#   rmt   channel: <channel number>, num-leds: <count>
+#   pin   pins: a <signal>: <gpio number> map, one entry per wired pin
+#   spi   the pins the part is wired by, e.g. cs_pin (plus dc_pin and
+#         busy_pin on a display) - some parts need none
+#   uart  nothing more
+# Off-chip hardware of the Pico 2 W insulin pump. Mirrors the pin and part
+# constants in firmware/hw.c and the mechanism and battery constants in
+# firmware/config.h: change one and change the other.
+
+/MEM/i2c0:              # GP4 = SDA, GP5 = SCL, 100 kHz (hw.c)
+  # Sensirion SLF3S-1300F inline liquid flow sensor, the independent delivery
+  # check (hw.c SLF3X_ADDR).
+  - name: flow
+    address: 0x08
+    native: slf3x
+  # TI BQ25890 single-cell charger, so plugging USB in charges the cell. It
+  # charges autonomously from power-on defaults; the firmware never talks to
+  # it (it reads charge only from VSYS). Its VBUS and BAT are wired in
+  # `signals:` below.
+  - name: charger
+    address: 0x6A
+    native: bq25890
+
+/MEM/adc:
+  # Honeywell ABP 0-15 psi gauge, line pressure for occlusion detection.
+  # ADC1 == GP27 (hw.c ABP_ADC_INPUT). VSYS/3 on ADC3 == GP29 is the board's
+  # own /MEM/adc/vsys_sense, so it is not declared here.
+  - name: pressure
+    channel: 1
+    native: abp_pressure
+
+/MEM/sio:
+  # TI DRV8825 microstepping driver on the syringe lead screw, bit-banged from
+  # SIO: STEP GP2, DIR GP3, open-drain nFAULT back on GP6 (hw.c).
+  - name: stepper
+    native: drv8825
+    pins:
+      step: 2
+      dir: 3
+      fault: 6
+
+/world:
+  # The syringe the stepper turns. 0.5 uL per microstep is PUMP_NL_PER_STEP
+  # (500 nL) == 50 mU of U-100 insulin: a 10 mL barrel's 198.5 mm^2 x an 8 mm
+  # lead screw / (200 steps x 16 microsteps).
+  - name: syringe
+    native: syringe
+    driver: stepper
+    ul_per_microstep: 0.5
+
+  # The pump's rechargeable Li-ion battery and its USB supply. Both are
+  # physical parts outside the board (/world), wired to it by the `signals:`
+  # list below.
+  #
+  # The cell sits beside USB, as a Pico 2 W takes one: VBUS (through D1) and
+  # the cell's VBAT are diode-ORed onto VSYS, which feeds the 3V3 regulator, so
+  # the RP2350 (powman) and the CYW43439 radio both draw from it. The firmware
+  # reads VSYS/3 on ADC3 and shuts down below PUMP_CUTOFF_MV (3.45 V).
+  #
+  # 0.15 mAh is PUMP_CELL_UAH (150 uAh): a deliberately tiny cell, so that a
+  # drain the size of the recall's plays out in minutes rather than days. The
+  # chemistry is li_ion because battery.c's OCV table is the Li-ion curve.
+  # USB starts absent, so the pump runs on the cell from boot.
+  #   /world/battery  cell (li_ion | lipo | lifepo4 | points), capacity_mah,
+  #                   soc (0..1). Offers `rail` (V) and `current` (A, + charging).
+  #   /world/usb      present, volts. Actions: outage, restore, set_volts.
+  - name: battery
+    native: battery
+    cell: li_ion
+    capacity_mah: 0.15
+  - name: usb
+    native: usb_power
+    present: false
+
+# Analog wiring. A `signals:` list replaces the board's default bindings, so
+# it restates them (the first six, as `emerson ctl connections` shows them
+# with no list) before adding the battery and USB.
+signals:
+  # Board defaults.
+  - {source: /board/3v3,     source_signal: rail,         input: /MEM/powman/supply_monitor, input_signal: vin}
+  - {source: /board/vbus,    source_signal: rail,         input: /board/cyw43439,            input_signal: vbus}
+  - {source: /board/vsys,    source_signal: rail,         input: /MEM/adc/vsys_sense,        input_signal: vin}
+  - {source: /world/syringe, source_signal: displacement, input: /MEM/adc/abp_pressure,      input_signal: displacement}
+  - {source: /world/syringe, source_signal: flow,         input: /MEM/adc/abp_pressure,      input_signal: flow}
+  - {source: /world/syringe, source_signal: flow,         input: /MEM/i2c0/slf3x,            input_signal: flow}
+  # Power: USB -> VBUS -> (D1) -> VSYS, and the cell straight onto VSYS.
+  - {source: /world/usb,     source_signal: rail,         input: /board/vbus,                input_signal: vin}
+  - {source: /board/vbus,    source_signal: rail,         input: /board/vsys,                input_signal: vbus}
+  - {source: /world/battery, source_signal: rail,         input: /board/vsys,                input_signal: vbat}
+  # The charger: USB in on VBUS, the cell on BAT.
+  - {source: /world/usb,     source_signal: rail,         input: /MEM/i2c0/bq25890,          input_signal: vbus}
+  - {source: /world/battery, source_signal: rail,         input: /MEM/i2c0/bq25890,          input_signal: bat}

@@ -1,0 +1,28 @@
+// The pump's GATT database (BTstack's compile_gatt.py syntax).
+//
+// One custom service with 128-bit UUIDs. The Bluetooth Insulin Delivery Service (IDS, 0x183A) was
+// not used: it is fifteen characteristics with a Status Reader and Command Control Point state
+// machine whose bookkeeping would dwarf what the demo exercises. This service keeps the four things
+// the recall scenario needs: status, a basal-rate write, a bolus request, and a history log the
+// central syncs on connect (a control point and a notifying data characteristic).
+//
+// Base UUID 7d1f0000-5a2c-4e6b-9c3e-2b8a41c0de00, the 16-bit-style short id in the 0x0001 slot.
+
+PRIMARY_SERVICE, GAP_SERVICE
+CHARACTERISTIC, GAP_DEVICE_NAME, READ, "PicoPump"
+
+PRIMARY_SERVICE, GATT_SERVICE
+CHARACTERISTIC, GATT_DATABASE_HASH, READ,
+
+PRIMARY_SERVICE, 7d1f0001-5a2c-4e6b-9c3e-2b8a41c0de00
+// Pump status, 18 bytes (see ble.c, `status_blob`).
+CHARACTERISTIC, 7d1f0002-5a2c-4e6b-9c3e-2b8a41c0de00, READ | NOTIFY | DYNAMIC,
+// Basal rate, u16 little-endian milli-units per hour. Read and write.
+CHARACTERISTIC, 7d1f0003-5a2c-4e6b-9c3e-2b8a41c0de00, READ | WRITE | DYNAMIC,
+// Bolus request, u16 little-endian milli-units. Write only.
+CHARACTERISTIC, 7d1f0004-5a2c-4e6b-9c3e-2b8a41c0de00, WRITE | DYNAMIC,
+// History control point: 0x01 <u32 since> sends the records from that index on; 0x02 <u32 next>
+// acknowledges every record below `next`.
+CHARACTERISTIC, 7d1f0005-5a2c-4e6b-9c3e-2b8a41c0de00, WRITE | DYNAMIC,
+// History data: notifications of packed 12-byte records, closed by an end marker (see ble.c).
+CHARACTERISTIC, 7d1f0006-5a2c-4e6b-9c3e-2b8a41c0de00, NOTIFY | DYNAMIC,
