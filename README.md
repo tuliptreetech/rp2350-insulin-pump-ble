@@ -151,15 +151,52 @@ emerson ctl action /board/3v3 get_consumption    # per consumer, including /boar
 emerson ctl action /world/usb restore            # plug USB in (outage to unplug)
 ```
 
-**Bluetooth needs a controller.** The emulated CYW43439 hands the stack's HCI
-traffic to the `hci` broker, and nothing answers there yet. The patch
-downloads, but the stack never comes up and the status line shows `ble=off`.
-Driving the pump from a central, whether a scripted one or a real phone
-through a USB dongle, means attaching a controller to that broker. That's the
-next piece of work, and it's what the recall scenario needs.
-
 Emerson runs this firmware at about 0.6× real time, so a scenario's "60
 seconds" takes about 100 on the wall clock.
+
+## Bluetooth in the emulator
+
+The emulated CYW43439 runs the radio's power model but not its controller. It
+puts the stack's HCI on the `hci` broker as an H4 stream and nothing in the
+image answers it, so on its own the firmware retries `HCI_Reset` forever and
+shows `ble=off`. The controller runs on the host instead, as
+[Bumble](https://github.com/google/bumble), and the emulator image is unchanged:
+
+```
+firmware (BTstack) ─gSPI─ CYW43439 model ─ hci broker ─ tools/hci_bridge.py ─TCP 9000─ Bumble controller "pump"
+   (in the emulator)                        (emerson run, in a container)       (host)        │ LocalLink
+                                                                                       Bumble controller "phone" + scripted central
+```
+
+- [tools/hci_bridge.py](tools/hci_bridge.py) runs under `emerson run` with only
+  the standard library. It relays whole H4 packets between the broker and one
+  TCP client.
+- [tools/ble_host/](tools/ble_host) is a uv project pinned to Bumble 0.0.236.
+  `run.sh` creates its venv on first use, which needs `uv` and Python 3.11 or
+  later. [link.py](tools/ble_host/link.py) puts the pump's controller on the
+  bridge. [phone.py](tools/ble_host/phone.py) adds a phone on the same virtual
+  link that scans, connects, reads status, syncs and acknowledges history,
+  then disconnects.
+
+```sh
+emerson ctl go                                  # a freshly started session
+emerson run -p 9000 tools/hci_bridge.py         # terminal 1; -v logs every packet
+tools/ble_host/run.sh phone                     # terminal 2; or `controller` for no phone
+```
+
+The radio model takes its current from the HCI: about 0.16 mA idle, 0.34 mA
+advertising at 500 ms, and 2.3 mA connected at 30 ms.
+`emerson ctl action /board/cyw43439 get_radio_power` shows it.
+
+**Each firmware boot needs exactly one controller.** The stack configures the
+controller once, when it boots. A second controller attached later starts
+blank and never advertises, so restart the session (`emerson stop`,
+`emerson start`, `emerson ctl go`) before you attach another. Also keep the
+host process running for as long as you want the pump reachable.
+
+`link.py` also works around one Bumble bug. Bumble's `LocalLink` sends LE data
+from the sender's random address, but the pump connects on its public address,
+so every reply from the pump was dropped.
 
 ## Tests
 
