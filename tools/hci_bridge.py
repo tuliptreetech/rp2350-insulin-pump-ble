@@ -9,7 +9,9 @@ the broker goes back to the stack the same way. Nothing in the image answers
 it, so this script carries it out to a TCP port where a controller can:
 
     emerson run -p 9000 tools/hci_bridge.py        # this, in the container
-    tools/ble_host/run.sh controller               # Bumble, on the host
+    tools/ble_host/run.sh phone                    # Bumble, on the host
+
+--console also prints the firmware's console, so one terminal shows both.
 
 It uses only the standard library and the `emerson` module, so it runs in the
 throwaway container `emerson run` starts without installing anything. Run it
@@ -32,6 +34,7 @@ import time
 import emerson
 
 BROKER = "hci"
+CONSOLE = "tty0"
 
 H4_NAMES = {0x01: "CMD", 0x02: "ACL", 0x03: "SCO", 0x04: "EVT", 0x05: "ISO"}
 
@@ -103,7 +106,17 @@ def describe(direction, pkt):
     return f"{direction} {kind} {len(pkt):4d} B {detail}  {pkt[:16].hex(' ')}{' ...' if len(pkt) > 16 else ''}"
 
 
-def serve(machine, port, verbose):
+def console_lines(sub, state):
+    """Whole lines the firmware's console has printed since the last call."""
+    data = sub.read(timeout=0.001)
+    if not data:
+        return []
+    state["buf"] += data.decode("utf-8", "replace").replace("\r", "")
+    *lines, state["buf"] = state["buf"].split("\n")
+    return [l for l in lines if l.strip()]
+
+
+def serve(machine, port, verbose, console):
     host = os.environ.get("EMERSON_BIND_HOST", "0.0.0.0")
     lsock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     lsock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -113,6 +126,8 @@ def serve(machine, port, verbose):
     log(f"listening on {host}:{port}, relaying broker '{BROKER}'")
 
     sub = machine.subscribe_broker(BROKER)
+    tty = machine.subscribe_broker(CONSOLE) if console else None
+    tty_state = {"buf": ""}
     from_fw = Framer("firmware->controller")
     from_ctl = Framer("controller->firmware")
     client = None
@@ -168,13 +183,19 @@ def serve(machine, port, verbose):
                     machine.send_to_broker(BROKER, pkt)
                     counts["to_fw"] += 1
 
+            if tty:
+                for line in console_lines(tty, tty_state):
+                    print(line, flush=True)
+
             now = time.monotonic()
-            if now - last_report >= 10:
+            if not console and now - last_report >= 10:
                 last_report = now
                 log(f"{counts['to_ctl']} packet(s) to the controller, {counts['to_fw']} to the firmware"
                     + ("" if client else f"; no controller ({dropped} dropped)"))
     finally:
         sub.close()
+        if tty:
+            tty.close()
         if client:
             client.close()
         lsock.close()
@@ -185,13 +206,15 @@ def main():
     ap.add_argument("--port", type=int, default=9000,
                     help="TCP port to listen on inside the container (publish it with -p)")
     ap.add_argument("-v", "--verbose", action="store_true", help="log every packet")
+    ap.add_argument("--console", action="store_true",
+                    help=f"also print the firmware's console ({CONSOLE}), instead of packet counts")
     args = ap.parse_args()
 
     with emerson.attach_session() as machine:
         if BROKER not in machine.list_brokers():
             sys.exit(f"this session has no '{BROKER}' broker")
         try:
-            serve(machine, args.port, args.verbose)
+            serve(machine, args.port, args.verbose, args.console)
         except KeyboardInterrupt:
             pass
 

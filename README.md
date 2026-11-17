@@ -174,14 +174,63 @@ firmware (BTstack) ─gSPI─ CYW43439 model ─ hci broker ─ tools/hci_bridge
 - [tools/ble_host/](tools/ble_host) is a uv project pinned to Bumble 0.0.236.
   `run.sh` creates its venv on first use, which needs `uv` and Python 3.11 or
   later. [link.py](tools/ble_host/link.py) puts the pump's controller on the
-  bridge. [phone.py](tools/ble_host/phone.py) adds a phone on the same virtual
-  link that scans, connects, reads status, syncs and acknowledges history,
-  then disconnects.
+  bridge. [phone.py](tools/ble_host/phone.py) adds the companion app, as a
+  phone on the same virtual link.
+
+### The scripted app
+
+Each **launch** of the app does what a relaunch does on the phone: scan for
+PicoPump, connect, ask for a 185-byte ATT MTU as iOS does, discover the
+service, read status, and subscribe to history, which starts a sync. Then it
+does one of two things:
+
+- **Well-behaved launch:** waits for the end marker, acknowledges, and
+  disconnects.
+- **Crashing launch:** never acknowledges. It drops the link once the sync
+  ends, or `--hold` seconds after that, as the OS does when it tears down a
+  dead app's connection.
+
+| Mode | What it is |
+| --- | --- |
+| `once` | one well-behaved launch |
+| `periodic --every S` | a well-behaved app syncing every S seconds |
+| `crash-loop --relaunch S` | the recall: a crashing launch, relaunched S seconds later, over and over |
+
+Every launch prints one line, for example
+`launch 25 crash crashed connected 0.64s, 54 record(s) of 54 | batt 3978 mV 77% left=243s`.
+A refused launch ends as `dropped_by_pump`. The run stops after `--launches`,
+after `--duration`, or once the pump hasn't been seen for `--give-up` seconds.
+The phone's times are wall-clock times, which run about 1.7× pump time.
+
+[tools/ble_scenario.sh](tools/ble_scenario.sh) runs one scenario from start
+to finish. It boots the build on a session of its own
+([tools/session.py](tools/session.py)) and starts the bridge with `--console`.
+It then runs the phone and shows the firmware's status lines alongside the
+phone's launches. When the run ends, it stops the session:
 
 ```sh
-emerson ctl go                                  # a freshly started session
-emerson run -p 9000 tools/hci_bridge.py         # terminal 1; -v logs every packet
-tools/ble_host/run.sh phone                     # terminal 2; or `controller` for no phone
+tools/ble_scenario.sh vulnerable crash-loop --relaunch 3     # the recall
+tools/ble_scenario.sh hardened   crash-loop --relaunch 3
+tools/ble_scenario.sh vulnerable periodic --every 30         # a well-behaved app
+```
+
+Logs go to `build/scenario/<time>-<build>/`:
+- `bridge.log`: the whole firmware console
+- `phone.log`
+- `phone.jsonl`: one object per launch
+
+The bridge takes the first free localhost port from `$PUMP_HCI_PORT` (default
+9000) up. It skips busy ports because VS Code forwards ports on localhost, and
+on one machine it held 9001–9005. A phone connecting to one of those reaches
+VS Code instead of the pump. Start concurrent runs a few seconds apart, or give
+each its own `PUMP_HCI_PORT`.
+
+To drive the pieces by hand, use a freshly started session:
+
+```sh
+emerson ctl go
+emerson run -p 9000 tools/hci_bridge.py --console    # terminal 1; -v logs every packet
+tools/ble_host/run.sh phone crash-loop               # terminal 2; `controller` for no phone
 ```
 
 The radio model takes its current from the HCI: about 0.16 mA idle, 0.34 mA
