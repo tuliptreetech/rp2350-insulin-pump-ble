@@ -3,9 +3,9 @@ Smoke tests for the pump firmware, run against both builds.
 
 These check the firmware's own behaviour from its console, cross-checked
 against the models: boot, basal delivery, the battery reading, the low-battery
-warning and the cutoff shutdown. They do not exercise Bluetooth (the radio
-comes up, but no controller answers on the `hci` broker yet), and so not the
-connection-storm behaviour where the two builds differ.
+warning and the cutoff shutdown. Nothing answers the `hci` broker here, so
+Bluetooth never comes up; it, and the connection-storm behaviour where the two
+builds differ, are test/ble's, which runs on the host with a Bumble controller.
 """
 
 import re
@@ -31,8 +31,9 @@ def test_boots_and_reports_status(pump):
     # A full Li-ion cell: about 4.2 V, which battery.c's table calls 99-100 %.
     assert 4100 <= s["mv"] <= 4210
     assert s["percent"] >= 95
-    # No Bluetooth controller is attached to the emulator's hci broker, so the
-    # stack never reaches HCI_STATE_WORKING and never advertises.
+    # No Bluetooth controller is attached to the emulator's hci broker in this
+    # suite (test/ble attaches one), so the stack never reaches
+    # HCI_STATE_WORKING and never advertises.
     assert s["ble"] == "off"
 
 

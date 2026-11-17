@@ -6,8 +6,8 @@ The firmware's only output a test can read is its console on uart0 (broker
 `tty0`): a banner, then a `[pump] t=...` status line every
 PUMP_BATT_PERIOD_S (5 s), plus `*** ALARM: X ***` and `[pump] SHUTDOWN: ...`
 lines as they happen. It takes no console input; commands arrive over
-Bluetooth, which needs a controller on the `hci` broker and is not covered
-here yet.
+Bluetooth, which needs a controller on the `hci` broker: test/ble attaches
+one, from the host.
 
 Everything the firmware *claims* is checked where possible against what the
 models report: steps against the DRV8825's own count, volume against the
@@ -69,6 +69,8 @@ def parse_status(line):
         "steps": int(d["steps"]),
         "alarms": [] if d["alarms"] == "none" else d["alarms"].split(","),
         "ble": d["ble"],
+        "conns": int(d["conns"]),
+        "refused": int(d["refused"]),
         "build": d["build"],
     }
 

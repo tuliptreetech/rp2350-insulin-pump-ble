@@ -249,15 +249,22 @@ so every reply from the pump was dropped.
 
 ## Tests
 
+There are two suites. The firmware suite runs in the emulator's container. The
+Bluetooth suite runs on the host, where Bumble is:
+
 ```sh
-test/run_tests.sh               # both builds, 4 sessions in parallel
+test/run_tests.sh               # firmware: both builds, 4 sessions in parallel
 test/run_tests.sh -k cutoff     # anything after goes to pytest
+test/ble/run_tests.sh           # Bluetooth: about 5 minutes, 4 workers
 ```
 
-The suite runs under `emerson run`, and each test gets a fresh session of
-its own. A test boots either build by writing that build's image into flash
-before the core starts, so `files.yaml` doesn't need editing. Each test stops
-only the session it started.
+Each test in either suite gets fresh sessions of its own and stops only the
+sessions it started.
+
+### Firmware suite
+
+It runs under `emerson run`. A test boots either build by writing that build's
+image into flash before the core starts, so `files.yaml` doesn't need editing.
 
 [test/test_smoke.py](test/test_smoke.py) covers, for both builds:
 
@@ -267,5 +274,35 @@ only the session it started.
 - the low-battery warning
 - shutdown at the cutoff
 
-Nothing over Bluetooth is tested yet, so neither is the behaviour where the
-two builds differ.
+### Bluetooth suite
+
+[test/ble/scenario.py](test/ble/scenario.py) assembles the same pieces as
+`tools/ble_scenario.sh` for each test:
+- a session, optionally with the cell part-charged (`tools/session.py start --soc`)
+- the HCI bridge with the firmware's console
+- the scripted phone
+
+It keeps `bridge.log`, `phone.log` and `phone.jsonl` under the test's
+`tmp_path`, and a failing assertion names that directory. Each pytest-xdist
+worker takes bridge ports from a range of its own, starting at
+`$PUMP_HCI_PORT` (default 9000).
+
+[test/ble/test_recall.py](test/ble/test_recall.py) uses the pump's claim when
+it raises `LOW_BATTERY` (`left=`) as the measure of "sooner than expected". It
+compares that claim with the time the pump actually ran from there to its
+cutoff.
+
+| Test | Build | Checks |
+| --- | --- | --- |
+| `test_well_behaved_app` | both | Three syncs, no alarms, no refusals. Vulnerable resends the whole log at a ≤30 ms interval with no latency. Hardened sends only unacknowledged records, then moves to 200 ms with latency 4. |
+| `..._drains_the_vulnerable_pump_sooner_than_it_warns` | vulnerable | The recall. A crash loop from 60 % charge, each launch connected 2 s past its sync (`--hold 2`): every relaunch is accepted and sent the whole log. The pump shuts down, and its claim at `LOW_BATTERY` is at least 1.3× the time it actually had. |
+| `..._is_throttled_and_the_hardened_warning_holds` | hardened | The same loop gets refused, raises `EXCESSIVE_CONNECTIONS`, and the pump pauses advertising. Its claim at `LOW_BATTERY` is within 20 % of the truth. |
+
+For reference, the measured ratios of claim to truth:
+- vulnerable, well-behaved app, from a full cell: about 1.2×
+- vulnerable, this crash loop: about 1.55×
+- hardened, the same loop: about 0.9–0.95×
+
+The hold is what separates the vulnerable crash loop from normal use. Without
+it, a link stays up only for the sync, about 0.5 s on Bumble's instant virtual
+link, and the vulnerable ratio from 60 % was only about 1.27.

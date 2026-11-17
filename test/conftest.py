@@ -16,6 +16,10 @@ from pump import BUILDS, Pump
 
 PROJECT = os.environ.get("EMERSON_PROJECT", "rp2350w")
 
+# test/ble runs on the host, against a Bumble controller (test/ble/run_tests.sh),
+# not in this container.
+collect_ignore = ["ble"]
+
 
 @pytest.fixture(params=BUILDS)
 def build(request):

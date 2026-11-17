@@ -7,3 +7,7 @@ dependencies = ["bumble==0.0.236"]
 
 [tool.uv]
 package = false
+
+[dependency-groups]
+# The host-side Bluetooth tests (test/ble), run by test/ble/run_tests.sh.
+test = ["pytest>=8", "pytest-xdist>=3"]
