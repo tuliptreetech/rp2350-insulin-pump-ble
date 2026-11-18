@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pump Bluetooth</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #1b1f24; --muted: #5d6673; --grid: #e3e6ea; --border: #dde1e6;
+  --link: #2e8b57; --att: #2a6fdb; --hist: #d9822b; --adv: #8a5cc7; --boot: #8b95a1; --noise: #c3c9d1;
+  --err: #c93c3c; --row: #f0f3f7;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111418; --panel: #1a1e24; --ink: #e6e9ed; --muted: #98a2ae; --grid: #2a3038; --border: #2a3038;
+    --link: #5cc28a; --att: #6ea0f5; --hist: #f0a050; --adv: #b48ef0; --boot: #7d8794; --noise: #3c444e;
+    --err: #ef6b6b; --row: #20252c;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1200px; margin: 0 auto; padding: 16px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 12px; }
+h1 { font-size: 18px; margin: 0; }
+.sub { color: var(--muted); }
+.pill { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.tile { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+.tile .k { color: var(--muted); font-size: 12px; }
+.tile .v { font-size: 22px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.tile .s { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+  min-width: 0; margin-bottom: 8px; }
+.card h2 { font-size: 13px; margin: 0; font-weight: 600; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 6px; }
+.bar .grow { flex: 1; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: 12px; }
+.legend i { display: inline-block; width: 10px; height: 10px; vertical-align: -1px; margin-right: 4px; border-radius: 2px; }
+canvas { width: 100%; height: 250px; display: block; }
+button, input { font: inherit; font-size: 12px; color: var(--ink); background: var(--panel);
+  border: 1px solid var(--border); border-radius: 6px; padding: 3px 9px; }
+button { cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button.on { border-color: var(--ink); font-weight: 600; }
+label { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+input[type=search] { width: 180px; }
+.scroll { overflow: auto; max-height: 300px; }
+#logbox { max-height: 460px; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+th { text-align: left; color: var(--muted); font-weight: 500; position: sticky; top: 0; background: var(--panel);
+  border-bottom: 1px solid var(--border); padding: 4px 6px; white-space: nowrap; }
+td { padding: 3px 6px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+#conns tbody tr { cursor: pointer; } #conns td { white-space: nowrap; }
+#conns tbody tr:hover, #conns tbody tr.sel { background: var(--row); }
+#log td { white-space: nowrap; }
+#log td.s { white-space: normal; min-width: 280px; }
+#log td.hex { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
+.dir { font-weight: 700; }
+.k { display: inline-block; min-width: 30px; text-align: center; font-size: 10px; font-weight: 600;
+  border-radius: 4px; padding: 0 4px; border: 1px solid var(--border); color: var(--muted); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.open { color: var(--link); font-weight: 600; }
+.note { color: var(--muted); font-size: 12px; }
+#msg { color: var(--err); font-size: 12px; }
+#msg:empty { display: none; }
+@media (max-width: 600px) { #log td.hex { display: none; } #log th.hex { display: none; } input[type=search] { width: 120px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Pump Bluetooth</h1>
+    <span class="sub">every HCI packet through <code>hci_bridge.py</code>, both ways · wall-clock seconds since the bridge started</span>
+    <span class="pill" id="ctl">?</span>
+    <span id="msg"></span>
+  </header>
+
+  <div class="tiles">
+    <div class="tile"><div class="k">Link</div><div class="v" id="t_link">–</div><div class="s" id="t_link2"></div></div>
+    <div class="tile"><div class="k">Connections</div><div class="v" id="t_conns">–</div><div class="s" id="t_rate"></div></div>
+    <div class="tile"><div class="k">Packets from / to the pump</div><div class="v" id="t_pkts">–</div><div class="s" id="t_bytes"></div></div>
+    <div class="tile"><div class="k">History records sent</div><div class="v" id="t_recs">–</div><div class="s" id="t_recs2"></div></div>
+    <div class="tile"><div class="k">Last connection</div><div class="v" id="t_last">–</div><div class="s" id="t_last2"></div></div>
+  </div>
+
+  <div class="card">
+    <div class="bar">
+      <h2>Timeline</h2>
+      <span class="grow"></span>
+      <span class="legend" id="legend"></span>
+      <span>
+        <button data-win="30">30 s</button><button data-win="120">2 min</button><button data-win="600">10 min</button><button data-win="0">All</button>
+      </span>
+    </div>
+    <canvas id="tl"></canvas>
+  </div>
+
+  <div class="card">
+    <div class="bar"><h2>Connections</h2><span class="grow"></span>
+      <span class="note">click one to filter the log</span></div>
+    <div class="scroll" id="connbox">
+      <table id="conns"><thead><tr>
+        <th>#</th><th>Start</th><th>Lasted</th><th>Interval</th><th>MTU</th>
+        <th class="num">Pkts out / in</th><th class="num">Bytes out / in</th><th class="num">History records</th>
+        <th>Acked</th><th>Ended</th>
+      </tr></thead><tbody></tbody></table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="bar">
+      <h2>Packets</h2>
+      <span class="grow"></span>
+      <label><input type="checkbox" id="f_follow" checked> follow</label>
+      <label><input type="checkbox" id="f_noise"> housekeeping</label>
+      <label><input type="checkbox" id="f_cmd" checked> CMD</label>
+      <label><input type="checkbox" id="f_evt" checked> EVT</label>
+      <label><input type="checkbox" id="f_acl" checked> ACL</label>
+      <input type="search" id="f_text" placeholder="filter text">
+      <button id="f_conn" hidden></button>
+    </div>
+    <div class="scroll" id="logbox">
+      <table id="log"><thead><tr>
+        <th>Time</th><th></th><th>Kind</th><th>#</th><th>What</th><th class="num">Bytes</th><th class="hex">Raw</th>
+      </tr></thead><tbody></tbody></table>
+    </div>
+    <div class="note" id="lognote"></div>
+  </div>
+</main>
+
+<script>
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const $ = id => document.getElementById(id);
+const CATS = [["link","--link","connect / disconnect / parameters"],["att","--att","ATT / GATT"],
+  ["hist","--hist","history sync"],["adv","--adv","advertising"],["boot","--boot","setup"],
+  ["noise","--noise","housekeeping"],["err","--err","error"]];
+const COLOR = Object.fromEntries(CATS.map(([c,v]) => [c, v]));
+let packets = [], since = -1, d = null, win = 120, connFilter = null, t0 = null;
+const MAXPKTS = 20000, MAXROWS = 600;
+
+$("legend").innerHTML = CATS.map(([,v,l]) => `<span><i style="background:var(${v})"></i>${l}</span>`).join("");
+
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmtT = t => t == null ? "–" : t.toFixed(2);
+const dur = s => s < 60 ? s.toFixed(2)+" s" : (s/60).toFixed(1)+" min";
+const big = n => n >= 1e6 ? (n/1e6).toFixed(2)+" M" : n >= 1e4 ? (n/1e3).toFixed(1)+" k" : String(n);
+
+// ---- timeline ---------------------------------------------------------------
+function drawTimeline() {
+  const cv = $("tl"), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W*dpr; cv.height = H*dpr;
+  const g = cv.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,H);
+  g.font = "11px ui-monospace, Menlo, monospace";
+  const L = Math.min(150, W*0.28), R = 8, T = 4, B = 18, pw = W-L-R;
+  if (!d) return;
+  const now = d.now, ta = win ? Math.max(0, now-win) : 0, tb = Math.max(now, ta+1);
+  const X = t => L + (t-ta)/(tb-ta)*pw;
+  const lanes = [["advertising",18],["connections",22],["from pump",34],["to pump",34],["bytes / s",H-T-B-18-22-34-34-16]];
+  let y = T; const lane = {};
+  for (const [name,h] of lanes) { lane[name] = [y, h]; y += h + 4; }
+
+  g.textBaseline = "middle"; g.textAlign = "right"; g.fillStyle = css("--muted");
+  for (const [name,[ly,lh]] of Object.entries(lane)) {
+    g.fillText(name, L-8, ly+lh/2);
+    g.strokeStyle = css("--grid"); g.beginPath(); g.moveTo(L, ly+lh+2); g.lineTo(L+pw, ly+lh+2); g.stroke();
+  }
+  // x axis
+  g.textAlign = "center"; g.textBaseline = "top";
+  const step = niceStep((tb-ta)/6);
+  for (let t = Math.ceil(ta/step)*step; t <= tb; t += step) {
+    const x = X(t); g.strokeStyle = css("--grid"); g.beginPath(); g.moveTo(x,T); g.lineTo(x,H-B); g.stroke();
+    g.fillStyle = css("--muted"); g.fillText(t.toFixed(step < 1 ? 1 : 0)+" s", x, H-B+3);
+  }
+  // advertising
+  const [ay, ah] = lane["advertising"];
+  g.fillStyle = css("--adv"); g.globalAlpha = 0.55;
+  for (const [s,e] of d.adv_spans) { const a = X(Math.max(s,ta)), b = X(e == null ? now : Math.min(e,tb)); if (b > L) g.fillRect(Math.max(a,L), ay+3, Math.max(b-Math.max(a,L),1.5), ah-6); }
+  g.globalAlpha = 1;
+  // connections
+  const [cy, ch] = lane["connections"];
+  g.textAlign = "left"; g.textBaseline = "middle";
+  for (const c of d.conns) {
+    const e = c.end == null ? now : c.end; if (e < ta) continue;
+    const a = Math.max(X(c.start), L), b = X(Math.min(e, tb));
+    g.fillStyle = css("--link"); g.globalAlpha = connFilter && connFilter !== c.id ? 0.25 : 0.8;
+    g.fillRect(a, cy+2, Math.max(b-a, 2), ch-4); g.globalAlpha = 1;
+    if (b-a > 22) { g.fillStyle = css("--panel"); g.fillText("#"+c.id, a+3, cy+ch/2); }
+  }
+  // packet ticks, by direction
+  for (const [dir, name] of [["out","from pump"],["in","to pump"]]) {
+    const [py, ph] = lane[name];
+    for (const p of packets) {
+      if (p.d !== dir || p.t < ta) continue;
+      g.fillStyle = css(COLOR[p.c] || "--boot");
+      g.globalAlpha = connFilter && p.conn !== connFilter ? 0.15 : (p.c === "noise" ? 0.6 : 1);
+      const x = X(p.t); const hgt = p.c === "noise" ? ph*0.4 : ph-4;
+      g.fillRect(x-0.75, py+ph-2-hgt, 1.5, hgt);
+    }
+    g.globalAlpha = 1;
+  }
+  // bytes per second, stacked by category
+  const [by, bh] = lane["bytes / s"];
+  const bin = Math.max(1, Math.ceil((tb-ta)/Math.max(pw/4, 1)));
+  const bins = new Map();
+  for (const p of packets) {
+    if (p.t < ta || (connFilter && p.conn !== connFilter)) continue;
+    if (p.c === "noise" && !$("f_noise").checked) continue;
+    const k = Math.floor(p.t/bin); const v = bins.get(k) || {};
+    v[p.c] = (v[p.c] || 0) + p.len; bins.set(k, v);
+  }
+  let peak = 1;
+  for (const v of bins.values()) peak = Math.max(peak, Object.values(v).reduce((a,b) => a+b, 0)/bin);
+  const bw = Math.max(1, X(ta+bin)-X(ta)-1);
+  for (const [k,v] of bins) {
+    const x = X(k*bin); if (x < L) continue;
+    let top = by+bh;
+    for (const [c,col] of CATS) {
+      if (!v[c]) continue;
+      const h = v[c]/bin/peak*(bh-2);
+      g.fillStyle = css(col); g.fillRect(x, top-h, bw, h); top -= h;
+    }
+  }
+  g.fillStyle = css("--muted"); g.textAlign = "right"; g.textBaseline = "middle";
+  g.fillText(`peak ${big(Math.round(peak))}`, L-8, by+bh/2+14);
+  // marks
+  g.setLineDash([3,3]); g.strokeStyle = css("--err"); g.textAlign = "left";
+  // Labels go in up to three rows at the top of the bytes lane; a mark with no room in any
+  // row keeps its line but loses its label, so they never spill out of the canvas.
+  // A label near the right edge goes to the left of its line instead.
+  const rows = [[], [], []];   // occupied [from, to] spans per row
+  g.textBaseline = "top";
+  for (const [t, text] of d.marks) {
+    if (t < ta) continue; const x = X(t);
+    g.beginPath(); g.moveTo(x, T); g.lineTo(x, H-B); g.stroke();
+    const w = g.measureText(text).width + 6;
+    const a = x + 3 + w <= L + pw ? x + 2 : x - 2 - w, b = a + w;
+    const row = rows.findIndex(spans => spans.every(([s, e]) => b < s || a > e));
+    if (row < 0) continue;
+    rows[row].push([a, b]);
+    const y = lane["bytes / s"][0] + row*13;
+    g.fillStyle = css("--panel"); g.globalAlpha = 0.85; g.fillRect(a, y, w, 13); g.globalAlpha = 1;
+    g.fillStyle = css("--err"); g.textAlign = "left"; g.fillText(text, a + 3, y + 1);
+  }
+  g.setLineDash([]);
+}
+function niceStep(s) { const p = Math.pow(10, Math.floor(Math.log10(s))); for (const m of [1,2,5,10]) if (m*p >= s) return m*p; return 10*p; }
+
+// ---- tiles ------------------------------------------------------------------
+function tiles() {
+  $("ctl").textContent = d.controller ? "controller attached" : "no controller";
+  $("ctl").style.color = d.controller ? css("--link") : css("--err");
+  const open = d.conns.filter(c => c.end == null);
+  if (open.length) {
+    const c = open[open.length-1];
+    $("t_link").textContent = "Connected"; $("t_link").style.color = css("--link");
+    $("t_link2").textContent = `#${c.id} for ${dur(d.now-c.start)} · every ${c.interval} ms`;
+  } else if (d.adv) {
+    $("t_link").textContent = "Advertising"; $("t_link").style.color = css("--adv");
+    const s = d.adv_spans[d.adv_spans.length-1]; $("t_link2").textContent = s ? `for ${dur(d.now-s[0])}` : "";
+  } else {
+    $("t_link").textContent = d.controller ? "Idle" : "Down"; $("t_link").style.color = css("--muted");
+    $("t_link2").textContent = d.controller ? "not advertising" : "BTstack waits for a controller";
+  }
+  $("t_conns").textContent = d.nconns;
+  const lastMin = d.conns.filter(c => c.start > d.now-60).length;
+  $("t_rate").textContent = `${lastMin} in the last 60 s`;
+  const [po,bo] = d.totals.out, [pi,bi] = d.totals.in;
+  $("t_pkts").textContent = `${big(po)} / ${big(pi)}`;
+  $("t_bytes").textContent = `${big(bo)} B / ${big(bi)} B`;
+  const recs = d.conns.reduce((a,c) => a+c.records, 0), syncs = d.conns.reduce((a,c) => a+c.ends, 0);
+  $("t_recs").textContent = big(recs);
+  $("t_recs2").textContent = `in ${syncs} completed sync${syncs === 1 ? "" : "s"}`;
+  const last = d.conns[d.conns.length-1];
+  if (last) {
+    $("t_last").textContent = dur((last.end ?? d.now) - last.start);
+    $("t_last2").textContent = `#${last.id} · ${last.records} records · ` + (last.end == null ? "still open" : last.ended);
+  }
+}
+
+// ---- connections --------------------------------------------------------------
+function conns() {
+  const box = $("connbox"), atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
+  $("conns").tBodies[0].innerHTML = d.conns.map(c => {
+    const lasted = (c.end ?? d.now) - c.start;
+    return `<tr data-id="${c.id}" class="${connFilter === c.id ? "sel" : ""}">
+      <td>${c.id}</td><td>${fmtT(c.start)} s</td><td>${dur(lasted)}</td><td>${c.interval} ms${c.latency ? ` · lat ${c.latency}` : ""}</td>
+      <td>${c.mtu}</td><td class="num">${c.pkts.out} / ${c.pkts.in}</td><td class="num">${big(c.bytes.out)} / ${big(c.bytes.in)}</td>
+      <td class="num">${c.records}</td><td>${c.acked == null ? "–" : "below " + c.acked}</td>
+      <td>${c.end == null ? '<span class="open">open</span>' : esc(c.ended)}</td></tr>`;
+  }).join("") || `<tr><td colspan="10" class="note">none yet</td></tr>`;
+  if (atEnd) box.scrollTop = box.scrollHeight;
+}
+$("conns").onclick = e => {
+  const tr = e.target.closest("tr[data-id]"); if (!tr) return;
+  const id = +tr.dataset.id; setConn(connFilter === id ? null : id);
+};
+function setConn(id) {
+  connFilter = id; $("f_conn").hidden = id == null; $("f_conn").textContent = `#${id} only ✕`;
+  render(true);
+}
+$("f_conn").onclick = () => setConn(null);
+
+// ---- packet log ---------------------------------------------------------------
+function shown(p) {
+  if (!$("f_noise").checked && p.c === "noise") return false;
+  if (p.k === "CMD" && !$("f_cmd").checked) return false;
+  if (p.k === "EVT" && !$("f_evt").checked) return false;
+  if (p.k === "ACL" && !$("f_acl").checked) return false;
+  if (connFilter != null && p.conn !== connFilter) return false;
+  const q = $("f_text").value.trim().toLowerCase();
+  return !q || p.s.toLowerCase().includes(q) || p.hex.includes(q);
+}
+function row(p) {
+  const col = `var(${COLOR[p.c] || "--boot"})`;
+  return `<tr><td>${p.t.toFixed(3)}</td><td class="dir" style="color:${col}" title="${p.d === "out" ? "from the pump's firmware" : "to the pump's firmware"}">${p.d === "out" ? "→" : "←"}</td>
+    <td><span class="k">${p.k}</span></td><td>${p.conn ?? ""}</td>
+    <td class="s"><span class="dot" style="background:${col}"></span>${esc(p.s)}</td><td class="num">${p.len}</td>
+    <td class="hex" title="${p.hex}">${p.hex.length > 59 ? p.hex.slice(0, 59) + " …" : p.hex}</td></tr>`;
+}
+let lastRendered = -1;
+function render(full) {
+  const box = $("logbox"), body = $("log").tBodies[0];
+  if (!$("f_follow").checked && !full) return;
+  const rows = packets.filter(shown).slice(-MAXROWS);
+  body.innerHTML = rows.map(row).join("");
+  lastRendered = packets.length ? packets[packets.length-1].n : -1;
+  const total = packets.filter(shown).length;
+  $("lognote").textContent = total > rows.length ? `showing the last ${rows.length} of ${total} matching packets` : "";
+  if ($("f_follow").checked) box.scrollTop = box.scrollHeight;
+  drawTimeline();
+}
+for (const id of ["f_noise","f_cmd","f_evt","f_acl"]) $(id).onchange = () => render(true);   // render redraws the timeline too
+$("f_text").oninput = () => render(true);
+$("f_follow").onchange = () => render(true);
+$("logbox").addEventListener("wheel", e => { if (e.deltaY < 0) $("f_follow").checked = false; });
+
+document.querySelectorAll("button[data-win]").forEach(b => b.onclick = () => {
+  win = +b.dataset.win; document.querySelectorAll("button[data-win]").forEach(x => x.classList.toggle("on", x === b));
+  drawTimeline();
+});
+document.querySelector(`button[data-win="${win}"]`).classList.add("on");
+
+// ---- polling ------------------------------------------------------------------
+async function tick() {
+  try {
+    const r = await (await fetch(`/data?since=${since}`)).json();
+    if (t0 !== null && Math.abs(r.t0 - t0) > 1) { packets = []; since = -1; }   // a new bridge: start over
+    t0 = r.t0;
+    if (r.packets.length) {
+      packets = packets.concat(r.packets).slice(-MAXPKTS);
+      since = packets[packets.length-1].n;
+    }
+    d = r;
+    $("msg").textContent = r.handles ? "" : "no build/generated GATT header found: characteristics show as handle numbers";
+    tiles(); conns(); render(false); drawTimeline();
+  } catch (e) { $("msg").textContent = "lost the bridge: " + e; }
+  setTimeout(tick, 500);
+}
+window.addEventListener("resize", drawTimeline);
+tick();
+</script>
+</body>
+</html>

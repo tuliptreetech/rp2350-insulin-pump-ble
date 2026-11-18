@@ -12,6 +12,10 @@ it, so this script carries it out to a TCP port where a controller can:
     tools/ble_host/run.sh phone                    # Bumble, on the host
 
 --console also prints the firmware's console, so one terminal shows both.
+--view PORT serves a live page of every packet relayed, both directions,
+decoded (tools/ble_view.py); publish that port too:
+
+    emerson run -p 9000 -p 8078 tools/hci_bridge.py --view 8078
 
 It uses only the standard library and the `emerson` module, so it runs in the
 throwaway container `emerson run` starts without installing anything. Run it
@@ -116,7 +120,7 @@ def console_lines(sub, state):
     return [l for l in lines if l.strip()]
 
 
-def serve(machine, port, verbose, console):
+def serve(machine, port, verbose, console, view=None):
     host = os.environ.get("EMERSON_BIND_HOST", "0.0.0.0")
     lsock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     lsock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -124,6 +128,12 @@ def serve(machine, port, verbose, console):
     lsock.listen(1)
     lsock.setblocking(False)
     log(f"listening on {host}:{port}, relaying broker '{BROKER}'")
+    tap = None
+    if view:
+        import ble_view   # next to this script; only needed for --view
+        tap = ble_view.Tap()
+        ble_view.serve(tap, view, host)
+        log(f"traffic view on http://localhost:{view}")
 
     sub = machine.subscribe_broker(BROKER)
     tty = machine.subscribe_broker(CONSOLE) if console else None
@@ -141,6 +151,8 @@ def serve(machine, port, verbose, console):
             data = sub.read(timeout=0.005)
             if data:
                 for pkt in from_fw.feed(data):
+                    if tap:
+                        tap.record("out", pkt, dropped=client is None)
                     if client is None:
                         dropped += 1
                         continue
@@ -151,6 +163,8 @@ def serve(machine, port, verbose, console):
                         counts["to_ctl"] += 1
                     except OSError as e:
                         log(f"controller went away ({e})")
+                        if tap:
+                            tap.controller_attached(False)
                         client.close()
                         client = None
                         from_ctl.reset()
@@ -166,6 +180,8 @@ def serve(machine, port, verbose, console):
                 log(f"controller connected from {addr[0]}:{addr[1]}"
                     f" ({dropped} firmware packet(s) dropped while none was)")
                 dropped = 0
+                if tap:
+                    tap.controller_attached(True)
             elif client in ready:
                 try:
                     data = client.recv(65536)
@@ -173,6 +189,8 @@ def serve(machine, port, verbose, console):
                     data = b""
                 if not data:
                     log("controller disconnected")
+                    if tap:
+                        tap.controller_attached(False)
                     client.close()
                     client = None
                     from_ctl.reset()
@@ -181,6 +199,8 @@ def serve(machine, port, verbose, console):
                     if verbose:
                         log(describe("ctl->fw", pkt))
                     machine.send_to_broker(BROKER, pkt)
+                    if tap:
+                        tap.record("in", pkt)
                     counts["to_fw"] += 1
 
             if tty:
@@ -208,13 +228,15 @@ def main():
     ap.add_argument("-v", "--verbose", action="store_true", help="log every packet")
     ap.add_argument("--console", action="store_true",
                     help=f"also print the firmware's console ({CONSOLE}), instead of packet counts")
+    ap.add_argument("--view", type=int, metavar="PORT",
+                    help="also serve a live page of the traffic on this port (publish it with -p too)")
     args = ap.parse_args()
 
     with emerson.attach_session() as machine:
         if BROKER not in machine.list_brokers():
             sys.exit(f"this session has no '{BROKER}' broker")
         try:
-            serve(machine, args.port, args.verbose, args.console)
+            serve(machine, args.port, args.verbose, args.console, args.view)
         except KeyboardInterrupt:
             pass
 

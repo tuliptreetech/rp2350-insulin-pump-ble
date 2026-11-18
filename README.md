@@ -233,6 +233,27 @@ emerson run -p 9000 tools/hci_bridge.py --console    # terminal 1; -v logs every
 tools/ble_host/run.sh phone crash-loop               # terminal 2; `controller` for no phone
 ```
 
+### Watching the traffic
+
+`--view PORT` makes the bridge serve a live page of every packet it relays, in
+both directions ([tools/ble_view.py](tools/ble_view.py)). The page decodes HCI,
+L2CAP signaling and ATT, and names the pump's characteristics from the
+generated GATT header, so a history sync reads as "Notification: history, 12
+records". It shows a timeline (advertising, each connection, packets each way,
+bytes per second), one row per connection (interval, MTU, history records sent,
+and which side hung up), and a filterable packet log. Click a connection to see
+only its packets.
+
+```sh
+PUMP_BLE_VIEW=8078 tools/ble_scenario.sh vulnerable crash-loop --relaunch 3   # then open http://localhost:8078
+emerson run -p 9000 -p 8078 tools/hci_bridge.py --console --view 8078          # by hand
+```
+
+With `PUMP_BLE_VIEW` set, the scenario waits for Enter after the phone is done,
+so the page stays up. The view asks the emulator for nothing; it only sees what
+crosses the bridge, so its times are the bridge's wall clock (about 1.7× pump
+time), and the current the radio draws is in `tools/battery_view.py`.
+
 The radio model takes its current from the HCI: about 0.16 mA idle, 0.34 mA
 advertising at 500 ms, and 2.3 mA connected at 30 ms.
 `emerson ctl action /board/cyw43439 get_radio_power` shows it.

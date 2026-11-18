@@ -21,6 +21,10 @@
 # (emerson load). The bridge takes the first free localhost TCP port from
 # $PUMP_HCI_PORT (default 9000) on. Concurrent runs started at the same moment
 # can pick the same port, so stagger them or set PUMP_HCI_PORT for each.
+#
+# PUMP_BLE_VIEW=8078 also serves the bridge's live traffic page
+# (tools/ble_view.py) on http://localhost:8078, and when the phone is done waits
+# for Enter before stopping, so the page can still be looked at.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -55,6 +59,16 @@ if ! emerson ctl project >/dev/null 2>&1; then
     exit 1
 fi
 
+VIEW="${PUMP_BLE_VIEW:-}"
+view_args=()
+if [ -n "$VIEW" ]; then
+    if ! port_free "$VIEW"; then
+        echo "Port $VIEW (PUMP_BLE_VIEW) is in use." >&2
+        exit 1
+    fi
+    view_args=(-p "$VIEW")
+fi
+
 out="build/scenario/$(date +%Y%m%d-%H%M%S)-$build"
 mkdir -p "$out"
 
@@ -79,7 +93,8 @@ echo "session $session, HCI bridge on localhost:$PORT"
 # The bridge also prints the firmware's console. All of it goes to bridge.log;
 # the terminal gets status lines, alarms, shutdown, and the Bluetooth lines that
 # aren't one-per-launch.
-emerson run -p "$PORT" --session "$session" tools/hci_bridge.py --port "$PORT" --console \
+emerson run -p "$PORT" ${view_args[@]+"${view_args[@]}"} --session "$session" \
+    tools/hci_bridge.py --port "$PORT" --console ${VIEW:+--view "$VIEW"} \
     > >(tee "$out/bridge.log" |
         grep --line-buffered -E '^\[pump\]|ALARM|cleared|^\[ble\] (up|excessive|back-off)|^Traceback|Error' |
         sed -u 's/^/  fw | /') 2>&1 &
@@ -91,6 +106,7 @@ until grep -q "listening on" "$out/bridge.log" 2>/dev/null; do
     fi
     sleep 0.5
 done
+[ -n "$VIEW" ] && echo "traffic view on http://localhost:$VIEW"
 
 set +e
 tools/ble_host/run.sh phone "$@" --bridge "tcp-client:127.0.0.1:$PORT" --jsonl "$out/phone.jsonl" \
@@ -98,4 +114,7 @@ tools/ble_host/run.sh phone "$@" --bridge "tcp-client:127.0.0.1:$PORT" --jsonl "
 status=${PIPESTATUS[0]}
 set -e
 sleep 2   # the firmware's last lines
+if [ -n "$VIEW" ] && [ -t 0 ]; then
+    read -r -p "the phone is done; press Enter to stop the session and the traffic view... " _ || true
+fi
 exit "$status"
