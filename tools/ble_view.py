@@ -15,10 +15,16 @@ data for the pump). So ACL "out" is from the pump and ACL "in" is to it.
 The Tap decodes the packets into one-line summaries (HCI commands and events,
 L2CAP signaling, ATT, and the pump service's own status and history payloads),
 keeps track of the pump's advertising as the phone hears it and of each
-connection, and serves both as JSON to tools/ble_view.html. Advertising shows
-only while the phone scans: that's when its controller reports it.
+connection, and serves both as JSON to tools/ble_view.html.
 
-It asks the emulator for nothing: times are wall-clock seconds since the
+The pump's own radio isn't on the bridge, so the bridge also asks the radio
+model for its state twice a second (`get_radio_power` on /board/cyw43439) and
+hands the answer to the Tap: advertising, connected, or idle, and the current
+it draws. That is the one thing the view takes from the emulator rather than
+from the relayed packets. Without it, advertising shows only while the phone
+scans and hears the pump.
+
+Times are wall-clock seconds since the
 bridge started, which run close to the firmware's own clock (the emulator
 runs this image at about real time) but not in step with it. For the battery and the radio's current
 draw, run tools/battery_view.py alongside.
@@ -165,6 +171,8 @@ class Tap:
         self.adv_spans = []       # [start, end or None]
         self.adv_last = None      # when the phone last heard it
         self.adv_names = {}       # advertiser address -> the name it advertised
+        self.radio = None         # the pump's radio as the model reports it: state, uA, intervals
+        self.radio_spans = []     # [state, start, end or None]
         self.phone = False        # a phone's host attached to the bridge
         self.marks = []           # (t, text): the phone's host detaching
         self.totals = {"out": [0, 0], "in": [0, 0]}   # packets, bytes
@@ -184,6 +192,24 @@ class Tap:
                 self.marks.append((self.now(), "phone detached"))
                 self._close_all("phone detached")
                 self._set_adv(False)
+
+    RADIO = re.compile(r"state ([\w-]+); draws ([\d.]+) uA.*?advertising interval ([\d.]+) ms;"
+                       r" connections: (none|.*?);")
+
+    def radio_status(self, text):
+        """The radio model's get_radio_power answer: the pump's radio state."""
+        m = self.RADIO.search(text)
+        if not m:
+            return
+        state, ua, adv_ms, conns = m.groups()
+        every = [float(x) for x in re.findall(r"every ([\d.]+) ms", conns)]
+        with self.lock:
+            t = self.now()
+            self.radio = {"state": state, "ua": float(ua), "adv_ms": float(adv_ms), "conn_ms": every}
+            if not self.radio_spans or self.radio_spans[-1][0] != state:
+                if self.radio_spans:
+                    self.radio_spans[-1][2] = t
+                self.radio_spans.append([state, t, None])
 
     def record(self, direction, pkt, dropped=False):
         with self.lock:
@@ -560,8 +586,13 @@ class Tap:
                           for c in self.conns[-500:]],
                 "nconns": len(self.conns),
                 "open": [c["id"] for c in self.open.values()],
-                "adv": self.adv,
-                "adv_spans": self.adv_spans[-500:],
+                # The pump's advertising: from its radio when the bridge reports
+                # it, otherwise as the phone heard it.
+                "adv": self.radio["state"] == "advertising" if self.radio else self.adv,
+                "adv_spans": ([[s, e] for st, s, e in self.radio_spans if st == "advertising"][-500:]
+                              if self.radio else self.adv_spans[-500:]),
+                "radio": self.radio,
+                "radio_since": self.radio_spans[-1][1] if self.radio_spans else None,
                 "phone": self.phone,
                 "marks": self.marks[-100:],
                 "totals": self.totals,

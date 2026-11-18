@@ -250,8 +250,10 @@ tools/ble_host/run.sh phone crash-loop               # terminal 2
 `--view PORT` makes the bridge serve a live page of every packet it relays, in
 both directions ([tools/ble_view.py](tools/ble_view.py)). That is the phone's
 side of the link: its HCI commands and events, and the pump's data as the
-phone sends and receives it. Advertising shows while the phone scans, which is
-when its controller reports the pump. The page decodes HCI,
+phone sends and receives it. The pump's own radio isn't on the bridge, so the
+bridge also asks the radio model for its state twice a second
+(`get_radio_power`): the Link tile and the advertising lane show what the
+pump's radio is doing, and what it draws, even with no phone attached. The page decodes HCI,
 L2CAP signaling and ATT, and names the pump's characteristics from the
 generated GATT header, so a history sync reads as "Notification: history, 12
 records". It shows a timeline (advertising, each connection, packets each way,
@@ -265,7 +267,7 @@ emerson run -p 9000 -p 8078 tools/hci_bridge.py --console --view 8078          #
 ```
 
 With `PUMP_BLE_VIEW` set, the scenario waits for Enter after the phone is done,
-so the page stays up. The view asks the emulator for nothing; it only sees what
+so the page stays up. Apart from the radio's state, the view only sees what
 crosses the bridge, so its times are the bridge's wall clock (close to pump
 time), and the current the radio draws is in `tools/battery_view.py`.
 

@@ -15,7 +15,8 @@ drives the phone's controller: scans, connects to the pump, talks GATT.
 
 --console also prints the firmware's console, so one terminal shows both.
 --view PORT serves a live page of every packet relayed, both directions,
-decoded (tools/ble_view.py); publish that port too:
+decoded (tools/ble_view.py), with the pump's radio state, which it asks the
+radio model for twice a second; publish that port too:
 
     emerson run -p 9000 -p 8078 tools/hci_bridge.py --view 8078
 
@@ -41,6 +42,8 @@ import emerson
 
 BROKER = "ble_central"
 CONSOLE = "tty0"
+RADIO = "/board/cyw43439"
+RADIO_POLL_S = 0.5   # how often --view asks the radio model what the pump's radio is doing
 
 H4_NAMES = {0x01: "CMD", 0x02: "ACL", 0x03: "SCO", 0x04: "EVT", 0x05: "ISO"}
 
@@ -140,6 +143,8 @@ def serve(machine, port, verbose, console, view=None):
     sub = machine.subscribe_broker(BROKER)
     tty = machine.subscribe_broker(CONSOLE) if console else None
     tty_state = {"buf": ""}
+    radio = machine.get_device(RADIO) if tap else None
+    next_radio = 0.0
     from_ctl = Framer("controller->phone")
     from_host = Framer("phone->controller")
     client = None
@@ -204,6 +209,14 @@ def serve(machine, port, verbose, console, view=None):
                     if tap:
                         tap.record("in", pkt)
                     counts["to_ctl"] += 1
+
+            if radio is not None and time.monotonic() >= next_radio:
+                next_radio = time.monotonic() + RADIO_POLL_S
+                try:
+                    tap.radio_status(str(radio.invoke_action("get_radio_power")))
+                except Exception as e:  # noqa: BLE001 - the view does without it
+                    log(f"can't read the radio's state ({e}); the view shows advertising only as the phone hears it")
+                    radio = None
 
             if tty:
                 for line in console_lines(tty, tty_state):
