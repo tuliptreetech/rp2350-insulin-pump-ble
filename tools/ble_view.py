@@ -3,17 +3,24 @@ A live view of the Bluetooth traffic tools/hci_bridge.py relays, in the browser.
 
     emerson run -p 9000 -p 8078 tools/hci_bridge.py --view 8078   # then open http://localhost:8078
 
-The bridge hands every whole H4 packet it relays to a Tap, in both directions:
-"out" is what the firmware's BTstack sent (off the `hci` broker, to the
-controller), "in" is what the controller sent back (onto the broker). The Tap
-decodes the packets into one-line summaries (HCI commands and events, L2CAP
-signaling, ATT, and the pump service's own status and history payloads), keeps
-track of advertising and of each connection, and serves both as JSON to
-tools/ble_view.html.
+The bridge relays the phone's HCI: the emulated CYW43439 carries the pump's
+own controller and, on the same simulated air, a second controller for a
+phone, whose HCI is the `ble_central` broker. The phone's host stack (Bumble,
+tools/ble_host/phone.py) attaches through the bridge. The bridge hands every
+whole H4 packet to a Tap, in both directions: "out" is what the phone's
+controller sent its host (off the broker: events, and the pump's data as it
+arrives), "in" is what the phone's host sent (onto the broker: commands, and
+data for the pump). So ACL "out" is from the pump and ACL "in" is to it.
+
+The Tap decodes the packets into one-line summaries (HCI commands and events,
+L2CAP signaling, ATT, and the pump service's own status and history payloads),
+keeps track of the pump's advertising as the phone hears it and of each
+connection, and serves both as JSON to tools/ble_view.html. Advertising shows
+only while the phone scans: that's when its controller reports it.
 
 It asks the emulator for nothing: times are wall-clock seconds since the
-bridge started, which run about 1.7x faster than the firmware's own clock (the
-emulator runs at about 0.6x real time). For the battery and the radio's current
+bridge started, which run close to the firmware's own clock (the emulator
+runs this image at about real time) but not in step with it. For the battery and the radio's current
 draw, run tools/battery_view.py alongside.
 
 Stdlib only, like the bridge, so it runs in the container `emerson run` starts.
@@ -55,14 +62,16 @@ COMMANDS = {
     0x2005: "LE Set Random Address", 0x2006: "LE Set Advertising Parameters",
     0x2007: "LE Read Advertising Channel Tx Power", 0x2008: "LE Set Advertising Data",
     0x2009: "LE Set Scan Response Data", 0x200A: "LE Set Advertising Enable",
-    0x200B: "LE Set Scan Parameters", 0x200C: "LE Set Scan Enable", 0x200F: "LE Read Filter Accept List Size",
+    0x200B: "LE Set Scan Parameters", 0x200C: "LE Set Scan Enable", 0x200D: "LE Create Connection",
+    0x200E: "LE Create Connection Cancel", 0x200F: "LE Read Filter Accept List Size",
     0x2010: "LE Clear Filter Accept List", 0x2013: "LE Connection Update",
     0x2016: "LE Read Remote Features", 0x2018: "LE Rand", 0x2020: "LE Remote Connection Parameter Request Reply",
     0x2022: "LE Set Data Length", 0x2024: "LE Write Suggested Default Data Length",
     0x2027: "LE Add Device To Resolving List", 0x2029: "LE Clear Resolving List",
     0x202A: "LE Read Resolving List Size", 0x202D: "LE Set Address Resolution Enable",
     0x202F: "LE Read Maximum Data Length", 0x2030: "LE Read PHY", 0x2031: "LE Set Default PHY",
-    0x2060: "LE Read Buffer Size v2",
+    0x2041: "LE Set Extended Scan Parameters", 0x2042: "LE Set Extended Scan Enable",
+    0x2043: "LE Extended Create Connection", 0x2060: "LE Read Buffer Size v2",
 }
 
 EVENTS = {
@@ -75,6 +84,7 @@ LE_SUBEVENTS = {
     0x01: "LE Connection Complete", 0x02: "LE Advertising Report", 0x03: "LE Connection Update Complete",
     0x04: "LE Read Remote Features Complete", 0x06: "LE Remote Connection Parameter Request",
     0x07: "LE Data Length Change", 0x0A: "LE Enhanced Connection Complete", 0x0C: "LE PHY Update Complete",
+    0x0D: "LE Extended Advertising Report", 0x29: "LE Enhanced Connection Complete",
 }
 
 REASONS = {
@@ -151,10 +161,12 @@ class Tap:
         self.seq = 0
         self.conns = []           # every connection, oldest first
         self.open = {}            # HCI handle -> its entry in conns
-        self.adv = False
+        self.adv = False          # the phone hears the pump advertising
         self.adv_spans = []       # [start, end or None]
-        self.controller = False
-        self.marks = []           # (t, text): the controller detaching
+        self.adv_last = None      # when the phone last heard it
+        self.adv_names = {}       # advertiser address -> the name it advertised
+        self.phone = False        # a phone's host attached to the bridge
+        self.marks = []           # (t, text): the phone's host detaching
         self.totals = {"out": [0, 0], "in": [0, 0]}   # packets, bytes
         self.frags = {}           # (direction, handle) -> bytearray of an L2CAP PDU being reassembled
         self.pending_read = {}    # HCI handle -> ATT handle of the last Read Request
@@ -165,12 +177,12 @@ class Tap:
 
     # -- what the bridge calls ------------------------------------------------
 
-    def controller_attached(self, attached):
+    def phone_attached(self, attached):
         with self.lock:
-            self.controller = attached
+            self.phone = attached
             if not attached:
-                self.marks.append((self.now(), "controller detached"))
-                self._close_all("controller detached")
+                self.marks.append((self.now(), "phone detached"))
+                self._close_all("phone detached")
                 self._set_adv(False)
 
     def record(self, direction, pkt, dropped=False):
@@ -183,7 +195,7 @@ class Tap:
             except Exception as e:  # a malformed packet shouldn't take the bridge down
                 kind, summary, cat, conn = "?", f"undecodable ({e})", "err", None
             if dropped:
-                summary += "  (no controller attached: dropped)"
+                summary += "  (no phone attached: dropped)"
             if conn is not None:
                 conn["pkts"][direction] += 1
                 conn["bytes"][direction] += len(pkt)
@@ -196,14 +208,29 @@ class Tap:
 
     # -- state ------------------------------------------------------------------
 
-    def _set_adv(self, on):
+    def _set_adv(self, on, t=None):
         if on == self.adv:
             return
         self.adv = on
         if on:
-            self.adv_spans.append([self.now(), None])
+            self.adv_spans.append([self.now() if t is None else t, None])
         elif self.adv_spans:
-            self.adv_spans[-1][1] = self.now()
+            self.adv_spans[-1][1] = self.now() if t is None else t
+
+    # The pump advertises every 500 ms of pump time, about 0.85 s wall-clock.
+    # Unheard for longer than this, it has stopped (or the phone stopped
+    # scanning): the span ends where it was last heard.
+    ADV_GAP = 2.5
+
+    def _heard_adv(self, t):
+        if self.adv and self.adv_last is not None and t - self.adv_last > self.ADV_GAP:
+            self._set_adv(False, self.adv_last)
+        self._set_adv(True, t)
+        self.adv_last = t
+
+    def _expire_adv(self):
+        if self.adv and self.adv_last is not None and self.now() - self.adv_last > self.ADV_GAP:
+            self._set_adv(False, self.adv_last)
 
     def _close_all(self, why):
         for c in self.open.values():
@@ -229,13 +256,17 @@ class Tap:
         name = COMMANDS.get(op, f"command OGF 0x{op >> 10:02x} OCF 0x{op & 0x3FF:03x}")
         self.last_cmd[op] = a
         if op == 0x0C03:
-            self._close_all("firmware reset the controller")
+            self._close_all("the phone reset its controller")
             self._set_adv(False)
             return name, "boot", None
         if op == 0x0C35:
             return name, "noise", None
-        if op == 0x200A:
-            return f"{name}: {'on' if a and a[0] else 'off'}", "adv", None
+        if op in (0x200C, 0x2042):
+            if not (a and a[0]):
+                self._set_adv(False, self.adv_last)
+            return f"{name}: the phone {'scans' if a and a[0] else 'stops scanning'}", "adv", None
+        if op in (0x200D, 0x2043):
+            return f"{name}: the phone connects to the pump", "link", None
         if op == 0x2006 and len(a) >= 4:
             lo, hi = struct.unpack_from("<HH", a)
             span = f"{lo * 0.625:g}" if lo == hi else f"{lo * 0.625:g}–{hi * 0.625:g}"
@@ -248,13 +279,13 @@ class Tap:
             h = (a[0] | a[1] << 8) & 0xFFF
             c = self.open.get(h)
             if c:
-                c["pump_dropped"] = True
-            return f"{name}: the pump drops connection #{c['id'] if c else '?'}", "link", c
+                c["phone_dropped"] = True
+            return f"{name}: the phone hangs up connection #{c['id'] if c else '?'}", "link", c
         if op == 0x2013 and len(a) >= 10:
             h, lo, hi, lat, to = struct.unpack_from("<HHHHH", a)
             c = self.open.get(h & 0xFFF)
-            return (f"{name}: ask for {ms(lo):g}–{ms(hi):g} ms, latency {lat}, timeout {to * 10} ms",
-                    "link", c)
+            return (f"{name}: the phone moves to {ms(lo):g}–{ms(hi):g} ms, latency {lat},"
+                    f" timeout {to * 10} ms", "link", c)
         return name, "boot", None
 
     def _event(self, p, t):
@@ -265,9 +296,7 @@ class Tap:
             st = a[3]
             what = COMMANDS.get(op, f"0x{op:04x}") if op else "no command"
             cat = "noise"
-            if op == 0x200A and st == 0:
-                prm = self.last_cmd.get(op)
-                self._set_adv(bool(prm and prm[0]))
+            if op in (0x200C, 0x2042) and st == 0:
                 cat = "adv"
             return f"✓ {what}" + ("" if st == 0 else f" failed (0x{st:02x})"), \
                 ("err" if st else cat), None
@@ -283,12 +312,13 @@ class Tap:
         if code == 0x05 and len(a) >= 4:
             h = (a[1] | a[2] << 8) & 0xFFF
             c = self.open.pop(h, None)
-            # BTstack disconnects with "remote user terminated" too, so the reason code alone
-            # doesn't say which side hung up: a Disconnect command from the firmware does.
-            if c and c.pop("pump_dropped", False):
-                why = "the pump closed it"
+            # The phone hangs up with "remote user terminated" too, so the reason code
+            # alone doesn't say which side did: a Disconnect command from the phone does.
+            # Otherwise "remote" is the pump.
+            if c and c.pop("phone_dropped", False):
+                why = "the phone closed it"
             else:
-                why = {0x13: "the phone closed it", 0x16: "the pump closed it"}.get(
+                why = {0x13: "the pump closed it", 0x16: "the phone closed it"}.get(
                     a[3], REASONS.get(a[3], f"reason 0x{a[3]:02x}"))
             if c:
                 c["end"], c["ended"] = t, why
@@ -301,21 +331,24 @@ class Tap:
     def _le_meta(self, a, t):
         sub = a[0]
         name = LE_SUBEVENTS.get(sub, f"LE subevent 0x{sub:02x}")
-        if sub in (0x01, 0x0A) and len(a) >= 19:
+        if sub in (0x02, 0x0D):
+            return self._adv_report(sub, a, t)
+        if sub in (0x01, 0x0A, 0x29) and len(a) >= 19:
             st, h, role, _ptype = a[1], (a[2] | a[3] << 8) & 0xFFF, a[4], a[5]
             peer = addr(a[6:12])
             o = 12 if sub == 0x01 else 24
             iv, lat, to = struct.unpack_from("<HHH", a, o)
             if st:
                 return f"{name}: failed (0x{st:02x})", "err", None
-            self._set_adv(False)   # a peripheral stops advertising when it's connected to
+            self._set_adv(False, self.adv_last)   # a peripheral stops advertising once connected
             c = {"id": len(self.conns) + 1, "handle": h, "peer": peer, "start": t, "end": None,
                  "ended": None, "interval": ms(iv), "latency": lat, "mtu": 23,
                  "pkts": {"out": 0, "in": 0}, "bytes": {"out": 0, "in": 0},
                  "records": 0, "syncs": 0, "acked": None, "ends": 0}
             self.conns.append(c)
             self.open[h] = c
-            return (f"Connected #{c['id']}: {peer} as {'peripheral' if role else 'central'},"
+            who = "the pump" if role == 0 else "a central"   # role is the phone's own
+            return (f"Connected #{c['id']}: the phone to {who} at {peer},"
                     f" interval {ms(iv):g} ms, latency {lat}, timeout {to * 10} ms"), "link", c
         if sub == 0x03 and len(a) >= 10:
             st, h, iv, lat, to = struct.unpack_from("<BHHHH", a, 1)
@@ -330,6 +363,41 @@ class Tap:
         if sub == 0x04 and len(a) >= 4:
             return name, "hci", self.open.get((a[2] | a[3] << 8) & 0xFFF)
         return name, "hci", None
+
+    def _adv_report(self, sub, a, t):
+        """An advertising report: the phone hearing an advertiser while it scans.
+        Legacy (0x02) and extended (0x0D) reports; the first report's name and
+        address are enough for a summary."""
+        n = a[1] if len(a) > 1 else 0
+        name = peer = None
+        if n and sub == 0x02 and len(a) >= 12:
+            peer = addr(a[4:10])
+            ln = a[10]
+            data = bytes(a[11:11 + ln])
+        elif n and sub == 0x0D and len(a) >= 26:
+            peer = addr(a[5:11])
+            ln = a[25]
+            data = bytes(a[26:26 + ln])
+        else:
+            data = b""
+        i = 0
+        while i + 1 < len(data):
+            ln, typ = data[i], data[i + 1]
+            if ln == 0:
+                break
+            if typ in (0x08, 0x09):
+                name = data[i + 2:i + 1 + ln].decode("utf-8", "replace")
+            i += 1 + ln
+        # A scan response (legacy event type 4) carries no name: it's the
+        # advertiser's answer to the phone's scan request.
+        scan_rsp = n and sub == 0x02 and a[2] == 0x04
+        if name and peer:
+            self.adv_names[peer] = name
+        name = name or self.adv_names.get(peer)
+        if name == "PicoPump":
+            self._heard_adv(t)
+        what = f"{name or 'an advertiser'}{chr(39) + 's scan response' if scan_rsp else ''}"
+        return f"the phone hears {what}" + (f" at {peer}" if peer else ""), "adv", None
 
     def _acl(self, d, p):
         hf, n = struct.unpack_from("<HH", p, 1)
@@ -481,19 +549,20 @@ class Tap:
 
     def snapshot(self, since):
         with self.lock:
+            self._expire_adv()
             new = [p for p in self.packets if p["n"] > since] if since >= 0 else list(self.packets)
             return {
                 "t0": time.time() - (time.monotonic() - self.t0),
                 "now": self.now(),
                 "packets": new[-5000:],
                 "first": self.packets[0]["n"] if self.packets else 0,
-                "conns": [{k: v for k, v in c.items() if k not in ("asked_mtu", "pump_dropped")}
+                "conns": [{k: v for k, v in c.items() if k not in ("asked_mtu", "phone_dropped")}
                           for c in self.conns[-500:]],
                 "nconns": len(self.conns),
                 "open": [c["id"] for c in self.open.values()],
                 "adv": self.adv,
                 "adv_spans": self.adv_spans[-500:],
-                "controller": self.controller,
+                "phone": self.phone,
                 "marks": self.marks[-100:],
                 "totals": self.totals,
                 "handles": bool(self.names),

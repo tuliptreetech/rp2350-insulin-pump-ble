@@ -1,22 +1,33 @@
 """A scripted phone for the emulated pump: the companion app, well-behaved or
 caught in the crash-and-relaunch loop of FDA recall Z-1609-2024.
 
-Runs the pump's controller (on the emulator's HCI bridge) and a second
-controller for the phone on the same Bumble LocalLink, then plays the app:
+The pump's Bluetooth controller is inside the emulated CYW43439, and so is a
+phone's, on the same simulated air. This is the phone's host stack: Bumble,
+attached to the phone's controller through tools/hci_bridge.py (the
+`ble_central` broker, over TCP). It plays the app:
 
     tools/ble_host/run.sh phone once                   # one sync, then exit
     tools/ble_host/run.sh phone periodic --every 30    # a well-behaved app
     tools/ble_host/run.sh phone crash-loop --relaunch 3  # the recall
+    tools/ble_host/run.sh phone stay --for 60 --poll 10  # an app left open
 
 Each *launch* of the app is what a relaunch does on the phone: scan for
 PicoPump, connect, ask for a larger ATT MTU as iOS does, discover the pump
 service, read status, and subscribe to history, which starts a sync. Then:
 
   - a well-behaved launch waits for the sync's end marker, acknowledges it,
-    and disconnects;
+    and disconnects (--linger seconds later: an app doesn't hang up the
+    instant it's done, and the hardened build's slow-interval request needs
+    a few connection events to take);
   - a crashing launch never acknowledges. It drops the link (the OS tearing
     down a dead app's connection) once the sync ends, or after --hold more
-    seconds connected, or after --crash-after seconds if that comes first.
+    seconds connected, or after --crash-after seconds if that comes first;
+  - a staying launch (the app left open on screen) syncs and acknowledges,
+    then subscribes to status, which the pump pushes at every battery sample
+    (5 s of pump time). It reads status every --poll seconds, optionally sets
+    the basal rate (--basal U/h) and requests one bolus (--bolus U), and
+    disconnects --for seconds after connecting. A bolus really runs the pump's
+    stepper: it uses reservoir, logs history and draws motor current.
 
 The vulnerable build answers every relaunch with the whole history log at a
 fast connection interval; the hardened build sends only what was never
@@ -24,8 +35,9 @@ acknowledged, and refuses the 4th connection in 60 s and stops advertising for
 30 s. A refused launch shows up here as the pump dropping the link before the
 service is discovered.
 
-The phone keeps its own clock, the wall clock; the emulator runs the firmware
-at about 0.6x real time, so 10 s here is about 6 s of pump time.
+The phone keeps its own clock, the wall clock. The emulator runs the firmware
+at about real time, so 10 s here is about 10 s of pump time, but the two
+aren't locked: pump time stops when the session pauses.
 
 Every launch prints one line; --jsonl FILE also writes each as a JSON object,
 for scripts and tests. The run ends after --launches launches, --duration
@@ -40,19 +52,16 @@ import logging
 import struct
 import time
 
-from bumble.controller import Controller
 from bumble.core import BT_LE_TRANSPORT, UUID, AdvertisingData
 from bumble.device import Device, Peer
 from bumble.hci import HCI_REMOTE_USER_TERMINATED_CONNECTION_ERROR, Address
-from bumble.host import Host
-from bumble.transport.common import AsyncPipeSink
-
-from link import DEFAULT_BRIDGE, PumpLink, open_pump_controller
+from bumble.transport import open_transport
 
 log = logging.getLogger("phone")
 
 PUMP_NAME = "PicoPump"
-PHONE_ADDRESS = "C0:11:22:33:44:55"
+DEFAULT_BRIDGE = "tcp-client:127.0.0.1:9000"
+PHONE_ADDRESS = "C0:11:22:33:44:55"   # the static random address the phone connects from
 IOS_ATT_MTU = 185   # what an iPhone asks for
 
 
@@ -86,10 +95,20 @@ def decode_status(b):
     }
 
 
-async def make_phone(link):
-    controller = Controller("phone", link=link, public_address=PHONE_ADDRESS)
-    host = Host(controller, AsyncPipeSink(controller))
-    device = Device(name="phone", address=Address(PHONE_ADDRESS), host=host)
+async def open_bridge(bridge, retry_s=1.0):
+    """The bridge's transport, retrying until the bridge is up."""
+    while True:
+        try:
+            return await open_transport(bridge)
+        except (OSError, ConnectionError) as e:
+            log.info("bridge at %s not up yet (%s); retrying", bridge, e)
+            await asyncio.sleep(retry_s)
+
+
+async def make_phone(transport):
+    """The phone: Bumble's host on the emulated phone's controller. Powering
+    on resets that controller, so a phone attaching starts from a clean one."""
+    device = Device.with_hci("phone", Address(PHONE_ADDRESS), transport.source, transport.sink)
     await device.power_on()
     return device
 
@@ -153,11 +172,55 @@ class PumpClient:
     async def ack(self, next_idx):
         await self.chars[UUID_CONTROL].write_value(struct.pack("<BI", 0x02, next_idx), with_response=True)
 
+    async def subscribe_status(self, on_status):
+        await self.chars[UUID_STATUS].subscribe(lambda v: on_status(decode_status(bytes(v))))
+
+    async def write_mu(self, uuid, mu):
+        """Write a basal rate (mU/h) or a bolus (mU). Returns None if the pump
+        accepted it, or the ATT error code it answered with."""
+        try:
+            await self.chars[uuid].write_value(struct.pack("<H", mu), with_response=True)
+        except Exception as e:  # noqa: BLE001 - bumble's ATT_Error; anything else re-raises below
+            if getattr(e, "error_code", None) is None:
+                raise
+            return e.error_code
+        return None
+
+
+def milli(units):
+    return int(round(units * 1000))
+
+
+async def stay(client, step, args, t_conn, result):
+    """The app left open: watch status, poll it, maybe change basal and bolus,
+    until --for seconds after connecting."""
+    def on_status(st):
+        result["notifications"] = result.get("notifications", 0) + 1
+        result["status"] = st
+
+    result["notifications"] = 0
+    result["polls"] = 0
+    await step(client.subscribe_status(on_status))
+    if args.basal is not None:
+        err = await step(client.write_mu(UUID_BASAL, milli(args.basal)))
+        result["basal"] = "ok" if err is None else f"refused 0x{err:02x}"
+    if args.bolus is not None:
+        err = await step(client.write_mu(UUID_BOLUS, milli(args.bolus)))
+        result["bolus"] = "ok" if err is None else f"refused 0x{err:02x}"
+    end = t_conn + args.stay_for
+    while (left := end - time.monotonic()) > 0:
+        wait = min(args.poll, left) if args.poll > 0 else left
+        await step(asyncio.sleep(wait), timeout=wait + 1)
+        if args.poll > 0 and time.monotonic() < end:
+            result["status"] = await step(client.status())
+            result["polls"] += 1
+
 
 async def launch(phone, n, args, crash):
     """One launch of the app. Returns a dict describing what happened."""
     t0 = time.monotonic()
-    result = {"launch": n, "mode": "crash" if crash else "sync", "outcome": None}
+    mode = "crash" if crash else "stay" if args.mode == "stay" else "sync"
+    result = {"launch": n, "mode": mode, "outcome": None}
 
     addr = await find_pump(phone, args.scan_timeout)
     result["scan_s"] = round(time.monotonic() - t0, 2)
@@ -212,7 +275,13 @@ async def launch(phone, n, args, crash):
         else:
             next_idx, _ = await step(asyncio.shield(client.sync_done))
             await step(client.ack(next_idx))
-            result["outcome"] = "synced"
+            if mode == "stay":
+                await stay(client, step, args, t_conn, result)
+                result["outcome"] = "stayed"
+            else:
+                if args.linger > 0:
+                    await step(asyncio.sleep(args.linger), timeout=args.linger + 1)
+                result["outcome"] = "synced"
         if client.sync_done.done():
             result["next_record"], result["sent"] = client.sync_done.result()
             result["sync_s"] = round(client.sync_end_t - t_sub, 3)
@@ -242,6 +311,11 @@ def describe(r):
     if st := r.get("status"):
         s += (f" | batt {st['battery_mv']} mV {st['battery_pct']}% left={st['seconds_left']}s"
               f" alarms={','.join(st['alarms']) or 'none'}")
+    if r["mode"] == "stay" and "polls" in r:
+        s += f" | {r['notifications']} status push(es), {r['polls']} poll(s)"
+        for k in ("basal", "bolus"):
+            if k in r:
+                s += f", {k} {r[k]}"
     if "error" in r and r["outcome"] not in ("dropped_by_pump",):
         s += f" | {r['error']}"
     return s
@@ -275,7 +349,7 @@ async def run(phone, args):
             if args.duration and now - start >= args.duration:
                 break
             if r["outcome"] != "not_found":
-                await asyncio.sleep(args.every if args.mode == "periodic" else args.relaunch)
+                await asyncio.sleep(args.relaunch if args.mode == "crash-loop" else args.every)
     finally:
         if out:
             out.close()
@@ -283,41 +357,37 @@ async def run(phone, args):
               + ", ".join(f"{k} {v}" for k, v in sorted(summary.items())), flush=True)
 
 
-async def settle(pump_controller, timeout=5.0):
-    """Wait for the pump's controller to drop its connections, so the
-    firmware gets its Disconnection Complete before the bridge closes. The
-    link delivers the phone's LL_TERMINATE_IND on a later loop turn than the
-    phone's own disconnect completes on."""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
-    while pump_controller.le_connections and loop.time() < deadline:
-        await asyncio.sleep(0.05)
-    await asyncio.sleep(0.2)   # let the event out through the TCP transport
-
-
 async def main(args):
-    link = PumpLink()
-    transport, pump_controller = await open_pump_controller(link, args.bridge)
-    phone = await make_phone(link)
+    transport = await open_bridge(args.bridge)
+    phone = await make_phone(transport)
     try:
         await run(phone, args)
     finally:
-        await settle(pump_controller)
+        await asyncio.sleep(0.2)   # let the last disconnect out through the TCP transport
         await transport.close()
 
 
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description="A scripted phone for the emulated pump.",
                                  formatter_class=argparse.ArgumentDefaultsHelpFormatter)
-    ap.add_argument("mode", nargs="?", default="once", choices=["once", "periodic", "crash-loop"])
+    ap.add_argument("mode", nargs="?", default="once", choices=["once", "periodic", "crash-loop", "stay"])
     ap.add_argument("--bridge", default=DEFAULT_BRIDGE)
     g = ap.add_argument_group("app behaviour (wall-clock seconds)")
-    g.add_argument("--every", type=float, default=30.0, help="periodic: time between syncs")
+    g.add_argument("--every", type=float, default=30.0,
+                   help="periodic, stay: time from one launch's disconnect to the next launch")
+    g.add_argument("--linger", type=float, default=0.0,
+                   help="once, periodic: how long a launch stays connected after acknowledging")
     g.add_argument("--relaunch", type=float, default=3.0, help="crash-loop: time from a crash to the relaunch")
     g.add_argument("--hold", type=float, default=0.0,
                    help="crash-loop: how long a launch stays connected after the sync before crashing")
     g.add_argument("--crash-after", type=float, default=30.0,
                    help="crash-loop: crash this long after subscribing even if the sync isn't over")
+    g.add_argument("--for", dest="stay_for", type=float, default=60.0,
+                   help="stay: how long each launch stays connected")
+    g.add_argument("--poll", type=float, default=10.0, help="stay: time between status reads (0: never)")
+    g.add_argument("--basal", type=float, help="stay: set this basal rate, in U/h, on each launch")
+    g.add_argument("--bolus", type=float,
+                   help="stay: request a bolus of this many units on each launch (really delivers)")
     g = ap.add_argument_group("run limits (wall-clock seconds)")
     g.add_argument("--launches", type=int, default=0, help="stop after this many launches (0: no limit)")
     g.add_argument("--duration", type=float, default=0.0, help="stop after this long (0: no limit)")

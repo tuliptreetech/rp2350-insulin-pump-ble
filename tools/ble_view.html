@@ -72,7 +72,7 @@ td.num, th.num { text-align: right; white-space: nowrap; }
 <main>
   <header>
     <h1>Pump Bluetooth</h1>
-    <span class="sub">every HCI packet through <code>hci_bridge.py</code>, both ways · wall-clock seconds since the bridge started</span>
+    <span class="sub">the phone's side of the link: every HCI packet through <code>hci_bridge.py</code>, both ways · wall-clock seconds since the bridge started</span>
     <span class="pill" id="ctl">?</span>
     <span id="msg"></span>
   </header>
@@ -157,7 +157,7 @@ function drawTimeline() {
   if (!d) return;
   const now = d.now, ta = win ? Math.max(0, now-win) : 0, tb = Math.max(now, ta+1);
   const X = t => L + (t-ta)/(tb-ta)*pw;
-  const lanes = [["advertising",18],["connections",22],["from pump",34],["to pump",34],["bytes / s",H-T-B-18-22-34-34-16]];
+  const lanes = [["pump heard",18],["connections",22],["from pump",34],["to pump",34],["bytes / s",H-T-B-18-22-34-34-16]];
   let y = T; const lane = {};
   for (const [name,h] of lanes) { lane[name] = [y, h]; y += h + 4; }
 
@@ -174,7 +174,7 @@ function drawTimeline() {
     g.fillStyle = css("--muted"); g.fillText(t.toFixed(step < 1 ? 1 : 0)+" s", x, H-B+3);
   }
   // advertising
-  const [ay, ah] = lane["advertising"];
+  const [ay, ah] = lane["pump heard"];
   g.fillStyle = css("--adv"); g.globalAlpha = 0.55;
   for (const [s,e] of d.adv_spans) { const a = X(Math.max(s,ta)), b = X(e == null ? now : Math.min(e,tb)); if (b > L) g.fillRect(Math.max(a,L), ay+3, Math.max(b-Math.max(a,L),1.5), ah-6); }
   g.globalAlpha = 1;
@@ -249,8 +249,8 @@ function niceStep(s) { const p = Math.pow(10, Math.floor(Math.log10(s))); for (c
 
 // ---- tiles ------------------------------------------------------------------
 function tiles() {
-  $("ctl").textContent = d.controller ? "controller attached" : "no controller";
-  $("ctl").style.color = d.controller ? css("--link") : css("--err");
+  $("ctl").textContent = d.phone ? "phone attached" : "no phone";
+  $("ctl").style.color = d.phone ? css("--link") : css("--muted");
   const open = d.conns.filter(c => c.end == null);
   if (open.length) {
     const c = open[open.length-1];
@@ -260,8 +260,8 @@ function tiles() {
     $("t_link").textContent = "Advertising"; $("t_link").style.color = css("--adv");
     const s = d.adv_spans[d.adv_spans.length-1]; $("t_link2").textContent = s ? `for ${dur(d.now-s[0])}` : "";
   } else {
-    $("t_link").textContent = d.controller ? "Idle" : "Down"; $("t_link").style.color = css("--muted");
-    $("t_link2").textContent = d.controller ? "not advertising" : "BTstack waits for a controller";
+    $("t_link").textContent = d.phone ? "Idle" : "No phone"; $("t_link").style.color = css("--muted");
+    $("t_link2").textContent = d.phone ? "the phone isn't hearing the pump" : "attach a phone to see the pump";
   }
   $("t_conns").textContent = d.nconns;
   const lastMin = d.conns.filter(c => c.start > d.now-60).length;
@@ -314,7 +314,7 @@ function shown(p) {
 }
 function row(p) {
   const col = `var(${COLOR[p.c] || "--boot"})`;
-  return `<tr><td>${p.t.toFixed(3)}</td><td class="dir" style="color:${col}" title="${p.d === "out" ? "from the pump's firmware" : "to the pump's firmware"}">${p.d === "out" ? "→" : "←"}</td>
+  return `<tr><td>${p.t.toFixed(3)}</td><td class="dir" style="color:${col}" title="${p.d === "out" ? "to the phone's host (from the pump, for data)" : "from the phone's host (to the pump, for data)"}">${p.d === "out" ? "→" : "←"}</td>
     <td><span class="k">${p.k}</span></td><td>${p.conn ?? ""}</td>
     <td class="s"><span class="dot" style="background:${col}"></span>${esc(p.s)}</td><td class="num">${p.len}</td>
     <td class="hex" title="${p.hex}">${p.hex.length > 59 ? p.hex.slice(0, 59) + " …" : p.hex}</td></tr>`;

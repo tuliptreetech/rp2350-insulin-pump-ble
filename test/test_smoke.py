@@ -31,10 +31,9 @@ def test_boots_and_reports_status(pump):
     # A full Li-ion cell: about 4.2 V, which battery.c's table calls 99-100 %.
     assert 4100 <= s["mv"] <= 4210
     assert s["percent"] >= 95
-    # No Bluetooth controller is attached to the emulator's hci broker in this
-    # suite (test/ble attaches one), so the stack never reaches
-    # HCI_STATE_WORKING and never advertises.
-    assert s["ble"] == "off"
+    # The radio model has the pump's controller inside it, as the chip does, so
+    # Bluetooth comes up at boot and the pump advertises with no phone around.
+    assert s["ble"] == "advertising"
 
 
 def test_basal_delivers_and_the_mechanism_agrees(pump):

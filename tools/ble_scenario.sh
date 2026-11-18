@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
 # Run the pump with a scripted phone on a session of its own: boot a build,
-# bridge its HCI to a Bumble controller, run tools/ble_host/phone.py, and show
-# the firmware's console and the phone's launches together.
+# bridge the emulated phone's HCI (the radio model's ble_central broker) to
+# TCP, run tools/ble_host/phone.py on it, and show the firmware's console and
+# the phone's launches together.
 #
 # Usage:
 #   tools/ble_scenario.sh <vulnerable|hardened> [phone args...]

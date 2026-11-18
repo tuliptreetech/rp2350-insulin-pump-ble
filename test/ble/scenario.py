@@ -4,10 +4,11 @@ tools/ble_scenario.sh, driven from Python on the host.
 
 A Scenario boots a build on an emulator session of its own (tools/session.py,
 under `emerson run`), optionally with the cell at a given charge; runs
-tools/hci_bridge.py --console, which carries the firmware's HCI to a TCP port
-and prints the firmware's console; and runs tools/ble_host/phone.py against
-that port, with Bumble's controller for the pump and a phone on one virtual
-link. Close it (it's a context manager) to stop the bridge and the session.
+tools/hci_bridge.py --console, which carries the emulated phone's HCI (the
+radio model's `ble_central` broker) to a TCP port and prints the firmware's
+console; and runs tools/ble_host/phone.py, Bumble's host for that phone,
+against that port. Close it (it's a context manager) to stop the bridge and
+the session.
 
 Everything is kept for a failing test to show: the console in bridge.log, the
 phone's output in phone.log, and each launch in phone.jsonl, under `out`.
@@ -168,6 +169,18 @@ class Scenario:
 
     def statuses(self):
         return [s for s in map(parse_status, self.lines()) if s]
+
+    def next_status(self, timeout=15.0):
+        """The first status line the pump prints from now on (one every 5 s
+        of pump time), or None after `timeout` seconds."""
+        seen = len(self.statuses())
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            st = self.statuses()
+            if len(st) > seen:
+                return st[seen]
+            time.sleep(0.2)
+        return None
 
     def shut_down(self):
         return self.saw("[pump] SHUTDOWN")

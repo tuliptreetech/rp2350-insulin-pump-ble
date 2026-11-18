@@ -1,12 +1,14 @@
 """
-Bridge the emulated CYW43439's `hci` broker to a TCP socket, so a Bluetooth
-controller outside the emulator can answer the firmware's HCI.
+Bridge the emulated phone's HCI (the CYW43439 model's `ble_central` broker)
+to a TCP socket, so a host stack outside the emulator can play the phone.
 
-The firmware's BTstack talks HCI to the CYW43439 over gSPI. The emulator's
-radio model takes that traffic off the bus and puts it on the `hci` broker as
-an H4 stream (a packet-type byte, then the packet), and whatever arrives on
-the broker goes back to the stack the same way. Nothing in the image answers
-it, so this script carries it out to a TCP port where a controller can:
+The CYW43439 model has the pump's Bluetooth controller inside it, as the chip
+has: the firmware's BTstack brings it up at boot and the pump advertises with
+nothing attached. On the same simulated air sits a second controller, a
+phone's, with no host. Its HCI is the `ble_central` broker, as an H4 stream (a
+packet-type byte, then the packet). This script carries that stream out to a
+TCP port, where a host stack (Bumble, in tools/ble_host/phone.py) attaches and
+drives the phone's controller: scans, connects to the pump, talks GATT.
 
     emerson run -p 9000 tools/hci_bridge.py        # this, in the container
     tools/ble_host/run.sh phone                    # Bumble, on the host
@@ -21,11 +23,11 @@ It uses only the standard library and the `emerson` module, so it runs in the
 throwaway container `emerson run` starts without installing anything. Run it
 from the project root (it must be inside the directory `emerson run` mounts).
 
-One client at a time. Packets the firmware sends while no client is connected
-are dropped; BTstack retries HCI_Reset until it gets an answer, so the stack
-comes up whenever a controller connects. Both directions are framed into whole
-H4 packets, so a client never sees half a packet even if the bridge joined the
-stream in the middle of one.
+One phone at a time. It may come and go: each attaches with an HCI_Reset of
+the phone's controller. Packets the controller sends while no phone is
+attached are dropped. Both directions are framed into whole H4 packets, so a
+host never sees half a packet even if the bridge joined the stream in the
+middle of one.
 """
 
 import argparse
@@ -37,7 +39,7 @@ import time
 
 import emerson
 
-BROKER = "hci"
+BROKER = "ble_central"
 CONSOLE = "tty0"
 
 H4_NAMES = {0x01: "CMD", 0x02: "ACL", 0x03: "SCO", 0x04: "EVT", 0x05: "ISO"}
@@ -138,70 +140,70 @@ def serve(machine, port, verbose, console, view=None):
     sub = machine.subscribe_broker(BROKER)
     tty = machine.subscribe_broker(CONSOLE) if console else None
     tty_state = {"buf": ""}
-    from_fw = Framer("firmware->controller")
-    from_ctl = Framer("controller->firmware")
+    from_ctl = Framer("controller->phone")
+    from_host = Framer("phone->controller")
     client = None
     dropped = 0
-    counts = {"to_ctl": 0, "to_fw": 0}
+    counts = {"to_host": 0, "to_ctl": 0}
     last_report = time.monotonic()
 
     try:
         while True:
-            # Firmware -> controller. A short read timeout is the loop's pace.
+            # The phone's controller -> its host. A short read timeout is the loop's pace.
             data = sub.read(timeout=0.005)
             if data:
-                for pkt in from_fw.feed(data):
+                for pkt in from_ctl.feed(data):
                     if tap:
                         tap.record("out", pkt, dropped=client is None)
                     if client is None:
                         dropped += 1
                         continue
                     if verbose:
-                        log(describe("fw->ctl", pkt))
+                        log(describe("ctl->phone", pkt))
                     try:
                         client.sendall(pkt)
-                        counts["to_ctl"] += 1
+                        counts["to_host"] += 1
                     except OSError as e:
-                        log(f"controller went away ({e})")
+                        log(f"phone went away ({e})")
                         if tap:
-                            tap.controller_attached(False)
+                            tap.phone_attached(False)
                         client.close()
                         client = None
-                        from_ctl.reset()
+                        from_host.reset()
 
-            # Accept a controller, or read from the one we have.
+            # Accept a phone, or read from the one we have.
             rlist = [client] if client else [lsock]
             ready, _, _ = select.select(rlist, [], [], 0.005)
             if lsock in ready:
                 client, addr = lsock.accept()
                 client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                from_fw.reset()     # start the controller on a packet boundary
-                from_ctl.reset()
-                log(f"controller connected from {addr[0]}:{addr[1]}"
-                    f" ({dropped} firmware packet(s) dropped while none was)")
+                from_ctl.reset()     # start the phone on a packet boundary
+                from_host.reset()
+                log(f"phone connected from {addr[0]}:{addr[1]}"
+                    f" ({dropped} controller packet(s) dropped while none was)")
                 dropped = 0
                 if tap:
-                    tap.controller_attached(True)
+                    tap.phone_attached(True)
             elif client in ready:
                 try:
                     data = client.recv(65536)
                 except OSError:
                     data = b""
                 if not data:
-                    log("controller disconnected")
+                    log("phone disconnected")
                     if tap:
-                        tap.controller_attached(False)
+                        tap.phone_attached(False)
                     client.close()
                     client = None
-                    from_ctl.reset()
+                    from_host.reset()
                     continue
-                for pkt in from_ctl.feed(data):
+                for pkt in from_host.feed(data):
                     if verbose:
-                        log(describe("ctl->fw", pkt))
+                        log(describe("phone->ctl", pkt))
                     machine.send_to_broker(BROKER, pkt)
                     if tap:
                         tap.record("in", pkt)
-                    counts["to_fw"] += 1
+                    counts["to_ctl"] += 1
 
             if tty:
                 for line in console_lines(tty, tty_state):
@@ -210,8 +212,8 @@ def serve(machine, port, verbose, console, view=None):
             now = time.monotonic()
             if not console and now - last_report >= 10:
                 last_report = now
-                log(f"{counts['to_ctl']} packet(s) to the controller, {counts['to_fw']} to the firmware"
-                    + ("" if client else f"; no controller ({dropped} dropped)"))
+                log(f"{counts['to_ctl']} packet(s) to the phone's controller, {counts['to_host']} to the phone"
+                    + ("" if client else f"; no phone ({dropped} dropped)"))
     finally:
         sub.close()
         if tty:

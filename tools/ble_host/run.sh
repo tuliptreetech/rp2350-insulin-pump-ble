@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run one of the host-side Bluetooth scripts in tools/ble_host with its
 # pinned Bumble, creating the venv on first use:
-#   tools/ble_host/run.sh controller [args]
+#   tools/ble_host/run.sh phone [args]
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 script="$1"; shift

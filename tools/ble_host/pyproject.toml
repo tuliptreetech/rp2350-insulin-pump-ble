@@ -1,7 +1,7 @@
 [project]
 name = "pump-ble-host"
 version = "0.1.0"
-description = "Host-side Bluetooth for the emulated pump: a Bumble controller on the emulator's hci bridge, and scripted phones"
+description = "Host-side Bluetooth for the emulated pump: a scripted phone (Bumble host) on the emulated phone controller's HCI bridge"
 requires-python = ">=3.11"
 dependencies = ["bumble==0.0.236"]
 

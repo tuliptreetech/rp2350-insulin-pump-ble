@@ -151,21 +151,24 @@ emerson ctl action /board/3v3 get_consumption    # per consumer, including /boar
 emerson ctl action /world/usb restore            # plug USB in (outage to unplug)
 ```
 
-Emerson runs this firmware at about 0.6× real time, so a scenario's "60
-seconds" takes about 100 on the wall clock.
+Emerson runs this firmware at about real time (measured on the 1.1.1 image
+with the Bluetooth controllers: 35 s of pump time in 36 s of wall clock), so a
+scenario's "60 seconds" takes about a minute. Pump time is what counts; the
+phone and the traffic view keep wall-clock time.
 
 ## Bluetooth in the emulator
 
-The emulated CYW43439 runs the radio's power model but not its controller. It
-puts the stack's HCI on the `hci` broker as an H4 stream and nothing in the
-image answers it, so on its own the firmware retries `HCI_Reset` forever and
-shows `ble=off`. The controller runs on the host instead, as
-[Bumble](https://github.com/google/bumble), and the emulator image is unchanged:
+The emulated CYW43439 has the pump's Bluetooth LE controller inside it, as
+the chip does: BTstack brings it up at boot and the pump is advertising a
+moment later, with nothing attached. On the same simulated air, on guest time,
+the model also has a phone's controller with no host of its own. Its HCI is
+the `ble_central` broker, as an H4 stream. The phone's host stack runs on the
+host machine as [Bumble](https://github.com/google/bumble):
 
 ```
-firmware (BTstack) ─gSPI─ CYW43439 model ─ hci broker ─ tools/hci_bridge.py ─TCP 9000─ Bumble controller "pump"
-   (in the emulator)                        (emerson run, in a container)       (host)        │ LocalLink
-                                                                                       Bumble controller "phone" + scripted central
+firmware (BTstack) ─gSPI─ CYW43439 model: pump controller ~ air ~ phone controller
+   (in the emulator)                                                   │ ble_central broker
+                                    tools/hci_bridge.py (emerson run) ─TCP 9000─ Bumble host: scripted phone (host)
 ```
 
 - [tools/hci_bridge.py](tools/hci_bridge.py) runs under `emerson run` with only
@@ -173,34 +176,42 @@ firmware (BTstack) ─gSPI─ CYW43439 model ─ hci broker ─ tools/hci_bridge
   TCP client.
 - [tools/ble_host/](tools/ble_host) is a uv project pinned to Bumble 0.0.236.
   `run.sh` creates its venv on first use, which needs `uv` and Python 3.11 or
-  later. [link.py](tools/ble_host/link.py) puts the pump's controller on the
-  bridge. [phone.py](tools/ble_host/phone.py) adds the companion app, as a
-  phone on the same virtual link.
+  later. [phone.py](tools/ble_host/phone.py) is the companion app: Bumble's
+  host on the phone's controller. A phone may attach and detach as often as
+  you like. Each one resets the phone's controller when it attaches, and the
+  pump keeps advertising throughout.
 
 ### The scripted app
 
 Each **launch** of the app does what a relaunch does on the phone: scan for
 PicoPump, connect, ask for a 185-byte ATT MTU as iOS does, discover the
 service, read status, and subscribe to history, which starts a sync. Then it
-does one of two things:
+does one of three things:
 
 - **Well-behaved launch:** waits for the end marker, acknowledges, and
   disconnects.
 - **Crashing launch:** never acknowledges. It drops the link once the sync
   ends, or `--hold` seconds after that, as the OS does when it tears down a
   dead app's connection.
+- **Staying launch:** the app left open on screen. It syncs and acknowledges,
+  subscribes to status (the pump pushes it every battery sample, 5 s of pump
+  time), reads it every `--poll` seconds, and hangs up `--for` seconds after
+  connecting. `--basal U/h` sets the basal rate and `--bolus U` requests a
+  bolus on each launch. A bolus really runs the stepper: it uses reservoir,
+  logs history and draws motor current.
 
 | Mode | What it is |
 | --- | --- |
 | `once` | one well-behaved launch |
 | `periodic --every S` | a well-behaved app syncing every S seconds |
 | `crash-loop --relaunch S` | the recall: a crashing launch, relaunched S seconds later, over and over |
+| `stay --for S --poll P` | an app left open: connected S seconds a launch, polling status every P; `--every` repeats it |
 
 Every launch prints one line, for example
 `launch 25 crash crashed connected 0.64s, 54 record(s) of 54 | batt 3978 mV 77% left=243s`.
 A refused launch ends as `dropped_by_pump`. The run stops after `--launches`,
 after `--duration`, or once the pump hasn't been seen for `--give-up` seconds.
-The phone's times are wall-clock times, which run about 1.7× pump time.
+The phone's times are wall-clock times, which run close to pump time.
 
 [tools/ble_scenario.sh](tools/ble_scenario.sh) runs one scenario from start
 to finish. It boots the build on a session of its own
@@ -212,6 +223,7 @@ phone's launches. When the run ends, it stops the session:
 tools/ble_scenario.sh vulnerable crash-loop --relaunch 3     # the recall
 tools/ble_scenario.sh hardened   crash-loop --relaunch 3
 tools/ble_scenario.sh vulnerable periodic --every 30         # a well-behaved app
+tools/ble_scenario.sh hardened   stay --for 60 --poll 10 --basal 6.5   # an app left open
 ```
 
 Logs go to `build/scenario/<time>-<build>/`:
@@ -230,13 +242,16 @@ To drive the pieces by hand, use a freshly started session:
 ```sh
 emerson ctl go
 emerson run -p 9000 tools/hci_bridge.py --console    # terminal 1; -v logs every packet
-tools/ble_host/run.sh phone crash-loop               # terminal 2; `controller` for no phone
+tools/ble_host/run.sh phone crash-loop               # terminal 2
 ```
 
 ### Watching the traffic
 
 `--view PORT` makes the bridge serve a live page of every packet it relays, in
-both directions ([tools/ble_view.py](tools/ble_view.py)). The page decodes HCI,
+both directions ([tools/ble_view.py](tools/ble_view.py)). That is the phone's
+side of the link: its HCI commands and events, and the pump's data as the
+phone sends and receives it. Advertising shows while the phone scans, which is
+when its controller reports the pump. The page decodes HCI,
 L2CAP signaling and ATT, and names the pump's characteristics from the
 generated GATT header, so a history sync reads as "Notification: history, 12
 records". It shows a timeline (advertising, each connection, packets each way,
@@ -251,22 +266,17 @@ emerson run -p 9000 -p 8078 tools/hci_bridge.py --console --view 8078          #
 
 With `PUMP_BLE_VIEW` set, the scenario waits for Enter after the phone is done,
 so the page stays up. The view asks the emulator for nothing; it only sees what
-crosses the bridge, so its times are the bridge's wall clock (about 1.7× pump
+crosses the bridge, so its times are the bridge's wall clock (close to pump
 time), and the current the radio draws is in `tools/battery_view.py`.
 
 The radio model takes its current from the HCI: about 0.16 mA idle, 0.34 mA
 advertising at 500 ms, and 2.3 mA connected at 30 ms.
 `emerson ctl action /board/cyw43439 get_radio_power` shows it.
 
-**Each firmware boot needs exactly one controller.** The stack configures the
-controller once, when it boots. A second controller attached later starts
-blank and never advertises, so restart the session (`emerson stop`,
-`emerson start`, `emerson ctl go`) before you attach another. Also keep the
-host process running for as long as you want the pump reachable.
-
-`link.py` also works around one Bumble bug. Bumble's `LocalLink` sends LE data
-from the sender's random address, but the pump connects on its public address,
-so every reply from the pump was dropped.
+Between GATT operations a connection crosses no HCI at all: the controllers
+keep the link alive with an empty packet every connection interval by
+themselves. The view shows a connection bar with no ticks, while the radio
+still draws its connected current.
 
 ## Tests
 

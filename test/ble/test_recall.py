@@ -5,7 +5,7 @@ battery, and the pump shuts down, stopping insulin delivery, sooner than its
 battery indicator said it would.
 
 The phone is tools/ble_host/phone.py. Its times are wall-clock seconds; the
-pump's (`t=` in its status lines) run at about 0.6x that.
+pump's (`t=` in its status lines) run at about the same rate.
 
 The measure of "sooner than it said" is the pump's own claim when it raises
 LOW_BATTERY (`left=` on that status line) against the time it actually ran
@@ -29,11 +29,15 @@ HONEST_WITHIN = 0.2
 # warning comes at about 40 %, so 60 % leaves the loop some time to run first.
 CRASH_LOOP_SOC = 60
 
-WELL_BEHAVED = ("periodic", "--every", "5", "--launches", "3")
+# Each launch lingers 1 s after its ack, long enough for the hardened build's
+# slow-interval request to take effect on the emulated link (it runs on guest
+# time, a few connection events).
+WELL_BEHAVED = ("periodic", "--every", "5", "--launches", "3", "--linger", "1")
 # Each launch stays connected 2 s after its sync before it crashes. With the
-# link held only for the sync itself (about 0.5 s: the virtual link moves data
-# instantly), the vulnerable build's overshoot from 60 % was about 1.27, too
-# close to a well-behaved app's 1.2 to tell the two apart reliably.
+# link held only for the sync itself (about 0.5 s on Bumble's instant virtual
+# link, before the radio model had controllers), the vulnerable build's
+# overshoot from 60 % was about 1.27, too close to a well-behaved app's 1.2 to
+# tell the two apart reliably.
 CRASH_LOOP = ("crash-loop", "--relaunch", "3", "--hold", "2", "--give-up", "0")
 
 
@@ -51,6 +55,20 @@ def warning_vs_truth(sc):
     assert warned, f"LOW_BATTERY never raised; {describe(sc)}"
     assert cut, f"no status line after the cutoff; {describe(sc)}"
     return warned["left_s"], cut["t"] - warned["t"]
+
+
+def before_shutdown(sc, launches):
+    """The launches, less a last one the pump's shutdown cut off: at the
+    cutoff the pump drops its link, and a launch that connected just before
+    can lose it before it has read anything, which looks like a refusal."""
+    if not (launches and sc.shut_down() and launches[-1]["outcome"] == "dropped_by_pump"):
+        return launches
+    # Which side ended it is the pump's to say: its last connection was
+    # accepted (the shutdown dropped it) or refused (a refusal, kept).
+    events = [l for l in sc.lines() if "[ble] connected #" in l or "[ble] excessive connections: refusing" in l]
+    if events and "[ble] connected #" in events[-1]:
+        return launches[:-1]
+    return launches
 
 
 def connection_updates(sc):
@@ -84,9 +102,11 @@ def test_well_behaved_app(scenario, build):
         assert updates and all(i >= 80 and lat == 4 for i, lat in updates), updates
 
     assert not sc.saw("excessive connections"), describe(sc)
-    last = sc.statuses()[-1]
-    assert last["alarms"] == [], describe(sc)
-    assert last["ble"] == "advertising"
+    # Once the app has gone, the pump advertises again, with nothing raised.
+    after = sc.next_status()
+    assert after, f"no status line after the app left; {describe(sc)}"
+    assert after["alarms"] == [], describe(sc)
+    assert after["ble"] == "advertising", describe(sc)
 
 
 def test_crash_loop_drains_the_vulnerable_pump_sooner_than_it_warns(scenario):
@@ -97,8 +117,10 @@ def test_crash_loop_drains_the_vulnerable_pump_sooner_than_it_warns(scenario):
 
     assert sc.shut_down(), describe(sc)
     assert sc.saw("*** ALARM: BATTERY_CUTOFF ***"), describe(sc)
+    launches = before_shutdown(sc, launches)
     crashed = [l for l in launches if l["outcome"] == "crashed"]
-    assert len(crashed) >= 20, f"only {len(crashed)} crashed launches; {describe(sc)}"
+    # The loop ran: from 60 % a launch every ~6 s gives about 17 before the cutoff.
+    assert len(crashed) >= 12, f"only {len(crashed)} crashed launches; {describe(sc)}"
     assert not [l for l in launches if l["outcome"] == "dropped_by_pump"], describe(sc)
     # Every relaunch got the whole log again.
     assert all(l["sent"] == l["next_record"] for l in crashed if "sent" in l), describe(sc)
@@ -122,8 +144,10 @@ def test_crash_loop_is_throttled_and_the_hardened_warning_holds(scenario):
     assert sc.saw("[ble] back-off over, advertising again"), describe(sc)
     # A refusal drops the link before the phone has read anything. A launch
     # dropped after reading status was cut off by something else: the pump
-    # shutting its radio down at the cutoff.
-    refused = [l for l in launches if l["outcome"] == "dropped_by_pump" and "status" not in l]
+    # shutting its radio down at the cutoff (before_shutdown takes out one cut
+    # off before it read status).
+    refused = [l for l in before_shutdown(sc, launches)
+               if l["outcome"] == "dropped_by_pump" and "status" not in l]
     assert refused, f"no launch was refused; {describe(sc)}"
     pump_refusals = sum("[ble] excessive connections: refusing" in l for l in sc.lines())
     assert len(refused) == pump_refusals, describe(sc)
