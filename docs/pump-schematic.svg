@@ -1,0 +1,230 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 760" width="1160" height="760" role="img" aria-labelledby="t d">
+<title id="t">PicoPump schematic</title>
+<desc id="d">Schematic split into the board and the world. On the board, VSYS feeds a 3V3 regulator and a divider into GP29/ADC3; the RP2350 drives a DRV8825 on GP2, GP3 and GP6, reads an SLF3S flow sensor on I2C0 and an ABP pressure sensor on ADC1, and talks to the CYW43439 radio over gSPI on GP23, GP24, GP25 and GP29. In the world box on the right: the syringe mechanism the stepper turns, the insulin line through the sensors to the patient, the phone over Bluetooth, the USB supply and the Li-ion cell.</desc>
+<style>
+svg { --sheet:#fcfdfd;--paper:#f1f4f6;--ink:#18242e;--ink-2:#4c5c69;--muted:#7a8893;--rule:#cdd6dc;--net:#c26a00;--fluid:#0d857e;--bus:#3f5bc9;--f-display:"IBM Plex Sans Condensed","Arial Narrow","Roboto Condensed",sans-serif;--f-body:"IBM Plex Sans","Helvetica Neue",Arial,sans-serif;--f-mono:"IBM Plex Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace; color: var(--ink); }
+@media (prefers-color-scheme: dark) { svg { --sheet:#151e25;--paper:#0f151a;--ink:#dfe8ee;--ink-2:#a3b1bc;--muted:#73828d;--rule:#2a3640;--net:#e09a3c;--fluid:#2fb3aa;--bus:#8596f0; } }
+text { font-family: var(--f-mono); font-size: 11px; fill: var(--ink); }
+.ref { font: 600 13px var(--f-display); letter-spacing: .03em; }
+.part { font: 500 11.5px var(--f-body); fill: var(--ink-2); }
+.note { font-size: 10.5px; fill: var(--muted); }
+.pin { font-size: 10.5px; fill: var(--ink-2); }
+.w { fill: none; stroke: currentColor; stroke-width: 1.5; }
+.box { fill: var(--sheet); stroke: currentColor; stroke-width: 1.8; }
+.dot { fill: currentColor; }
+.hot { stroke: var(--net); stroke-width: 2.4; fill: none; }
+.hotdot { fill: var(--net); }
+.hottext { fill: var(--net); font-weight: 500; }
+.fluid { stroke: var(--fluid); stroke-width: 3; fill: none; }
+.bus { stroke: var(--bus); stroke-width: 2.2; fill: none; }
+.busdot { fill: var(--bus); }
+.bustext { fill: var(--bus); font-weight: 500; }
+.lbl { fill: var(--sheet); stroke: currentColor; stroke-width: 1.2; }
+.region { fill: var(--paper); stroke: currentColor; stroke-width: 1.6; }
+</style>
+<rect x="0" y="0" width="1160" height="760" style="fill:var(--sheet)"/>
+
+      <defs>
+        <marker id="arrF" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+          <path d="M0 0 L10 5 L0 10 Z" style="fill:var(--fluid)"/>
+        </marker>
+        <g id="gnd"><line x1="0" y1="0" x2="0" y2="10" stroke="currentColor" stroke-width="1.5"/><line x1="-10" y1="10" x2="10" y2="10" stroke="currentColor" stroke-width="1.5"/><line x1="-6" y1="14" x2="6" y2="14" stroke="currentColor" stroke-width="1.5"/><line x1="-2" y1="18" x2="2" y2="18" stroke="currentColor" stroke-width="1.5"/></g>
+      </defs>
+
+      <!-- ================= REGIONS ================= -->
+      <rect x="20" y="20" width="780" height="720" fill="none" style="stroke:var(--muted)" stroke-width="1.2" stroke-dasharray="6 5"/>
+      <text x="36" y="46" class="ref" style="font-size:14px">PICO 2 W BOARD</text>
+      <text x="36" y="62" class="note">/board + /MEM · the emulated chip and its parts</text>
+      <rect x="840" y="20" width="300" height="720" class="region"/>
+      <text x="856" y="46" class="ref" style="font-size:14px">THE WORLD</text>
+      <text x="856" y="62" class="note">/world · models outside the board</text>
+
+      <!-- off-board connection points on the board edge -->
+      <g style="fill:var(--sheet)" stroke="currentColor" stroke-width="1.5">
+        <circle cx="800" cy="140" r="4"/><circle cx="800" cy="170" r="4"/>
+        <circle cx="800" cy="650" r="4"/><circle cx="800" cy="705" r="4"/>
+      </g>
+      <g stroke-width="2" style="fill:var(--sheet);stroke:var(--fluid)">
+        <circle cx="800" cy="285" r="4"/><circle cx="800" cy="380" r="4"/>
+      </g>
+
+      <!-- ================= POWER ON THE BOARD ================= -->
+      <!-- VSYS bus -->
+      <path d="M60 130 V705" class="w" style="stroke-width:2.6"/>
+      <text x="68" y="300" class="ref" style="font-size:12px">VSYS</text>
+      <circle cx="60" cy="400" r="3.5" class="dot"/>
+      <circle cx="60" cy="650" r="3.5" class="dot"/>
+
+      <!-- U2 regulator -->
+      <path d="M60 130 H80" class="w"/>
+      <rect x="80" y="108" width="90" height="44" class="box"/>
+      <text x="88" y="126" class="ref">U2</text>
+      <text x="88" y="142" class="part">3V3 reg</text>
+      <path d="M170 130 H200" class="w"/>
+      <text x="173" y="124" class="pin">3V3</text>
+
+      <!-- divider R1 / R2 -->
+      <path d="M60 400 H80" class="w"/>
+      <polyline points="80,400 85,392 93,408 101,392 109,408 117,392 125,408 130,400" class="w"/>
+      <text x="80" y="384" class="pin">R1 200k</text>
+      <path d="M130 400 H150" class="w"/>
+      <path d="M150 400 V415" class="w"/>
+      <polyline points="150,415 142,420 158,428 142,436 158,444 142,452 158,460 150,465" class="w"/>
+      <path d="M150 465 V475" class="w"/>
+      <use href="#gnd" x="150" y="475"/>
+      <text x="138" y="446" class="pin" text-anchor="end">R2 100k</text>
+      <text x="68" y="512" class="note">gated by</text>
+      <text x="68" y="526" class="note">WL_CS high</text>
+
+      <!-- the shared GP29 net -->
+      <path d="M150 400 H200" class="hot"/>
+      <circle cx="150" cy="400" r="4" class="hotdot"/>
+      <circle cx="175" cy="400" r="4" class="hotdot"/>
+      <path d="M175 400 V600 H200" class="hot"/>
+
+      <!-- D1 from VBUS -->
+      <path d="M870 650 H758" class="w"/>
+      <path d="M758 640 L758 660 L740 650 Z" fill="currentColor"/>
+      <line x1="739" y1="639" x2="739" y2="661" stroke="currentColor" stroke-width="2"/>
+      <text x="740" y="632" class="ref" style="font-size:11px">D1</text>
+      <path d="M739 650 H60" class="w"/>
+      <text x="560" y="644" class="pin">VBUS via D1</text>
+      <!-- VBAT -->
+      <path d="M890 705 H60" class="w"/>
+      <text x="680" y="699" class="pin">VBAT</text>
+
+      <!-- U6 charger -->
+      <rect x="520" y="555" width="170" height="62" class="box"/>
+      <text x="530" y="574" class="ref">U6 BQ25890</text>
+      <text x="530" y="590" class="part">charges cell from USB</text>
+      <text x="530" y="606" class="note">I2C0 0x6A · no driver</text>
+      <!-- charger wiring: VBUS ahead of D1, BAT on the cell's rail, I2C0 by net name -->
+      <path d="M690 575 H780 V650" class="w"/>
+      <circle cx="780" cy="650" r="3.5" class="dot"/>
+      <text x="698" y="569" class="pin">VBUS</text>
+      <path d="M640 617 V705" class="w"/>
+      <circle cx="640" cy="705" r="3.5" class="dot"/>
+      <text x="646" y="638" class="pin">BAT</text>
+
+      <!-- ================= RP2350 ================= -->
+      <rect x="200" y="90" width="200" height="340" class="box" style="stroke-width:2.4"/>
+      <text x="290" y="230" text-anchor="middle" class="ref" style="font-size:18px">U1 RP2350</text>
+      <text x="290" y="326" text-anchor="middle" class="part">Pico 2 W · RISC-V</text>
+      <text x="290" y="342" text-anchor="middle" class="note">12 MHz XTAL, PLL off</text>
+      <text x="208" y="134" class="pin">3V3</text>
+      <text x="208" y="404" class="pin hottext">GP29 / ADC3</text>
+      <text x="392" y="134" class="pin" text-anchor="end">GP2</text>
+      <text x="392" y="164" class="pin" text-anchor="end">GP3</text>
+      <text x="392" y="194" class="pin" text-anchor="end">GP6</text>
+      <text x="392" y="264" class="pin" text-anchor="end">GP4 SDA</text>
+      <text x="392" y="294" class="pin" text-anchor="end">GP5 SCL</text>
+      <text x="392" y="374" class="pin" text-anchor="end">GP27 / ADC1</text>
+      <text x="240" y="422" class="pin" text-anchor="middle">GP23</text>
+      <text x="300" y="422" class="pin" text-anchor="middle">GP24</text>
+      <text x="360" y="422" class="pin" text-anchor="middle">GP25</text>
+
+      <!-- ================= RADIO ================= -->
+      <path d="M240 430 V560" class="w"/>
+      <path d="M300 430 V560" class="w"/>
+      <path d="M360 430 V560" class="w"/>
+      <text x="246" y="500" class="note">WL_ON</text>
+      <text x="306" y="500" class="note">DATA</text>
+      <text x="366" y="500" class="note">CS</text>
+      <rect x="200" y="560" width="200" height="75" class="box"/>
+      <text x="206" y="604" class="pin hottext">CLK</text>
+      <text x="300" y="592" text-anchor="middle" class="ref">U3 CYW43439</text>
+      <text x="300" y="608" text-anchor="middle" class="part">Bluetooth LE, gSPI</text>
+      <text x="300" y="624" text-anchor="middle" class="note">power model + HCI broker</text>
+      <path d="M400 597 H450 V580" class="w"/>
+      <path d="M440 580 L450 564 L460 580" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M466 560 C 560 470, 760 470, 868 540" class="w" stroke-dasharray="4 5"/>
+      <text x="664" y="474" class="pin" text-anchor="middle">BLE "PicoPump"</text>
+
+      <!-- ================= DRV8825 ================= -->
+      <path d="M400 130 H520" class="w"/>
+      <path d="M400 160 H520" class="w"/>
+      <path d="M400 190 H520" class="w"/>
+      <text x="460" y="125" class="note" text-anchor="middle">STEP</text>
+      <text x="460" y="155" class="note" text-anchor="middle">DIR</text>
+      <text x="460" y="185" class="note" text-anchor="middle">nFAULT</text>
+      <rect x="520" y="100" width="140" height="115" class="box"/>
+      <text x="530" y="120" class="ref">U4 DRV8825</text>
+      <text x="530" y="136" class="part">stepper driver</text>
+      <text x="530" y="182" class="note">1/16 microstep</text>
+      <text x="530" y="196" class="note">nFAULT open-drain</text>
+      <path d="M660 140 H886" class="w"/>
+      <path d="M660 170 H886" class="w"/>
+      <text x="700" y="134" class="note">coil A</text>
+      <text x="700" y="164" class="note">coil B</text>
+
+      <!-- ================= SLF3S ================= -->
+      <!-- the I2C0 bus: SDA and SCL from the RP2350 to both devices on it -->
+      <path d="M400 260 H520" class="bus"/>
+      <path d="M400 290 H520" class="bus"/>
+      <path d="M470 260 V575 H520" class="bus"/>
+      <path d="M490 290 V595 H520" class="bus"/>
+      <circle cx="470" cy="260" r="3.5" class="busdot"/>
+      <circle cx="490" cy="290" r="3.5" class="busdot"/>
+      <text x="406" y="466" class="pin bustext">I2C0</text>
+      <text x="406" y="480" class="note bustext">100 kHz</text>
+      <rect x="520" y="250" width="140" height="70" class="box"/>
+      <text x="530" y="270" class="ref">U5 SLF3S-1300F</text>
+      <text x="530" y="286" class="part">flow sensor</text>
+      <text x="530" y="304" class="note">0x08 · 100 kHz</text>
+
+      <!-- ================= ABP ================= -->
+      <path d="M400 370 H520" class="w"/>
+      <text x="432" y="364" class="note" text-anchor="middle">analog</text>
+      <rect x="520" y="350" width="140" height="62" class="box"/>
+      <text x="530" y="370" class="ref">U7 ABP</text>
+      <text x="530" y="386" class="part">pressure, 0–15 psi</text>
+      <text x="530" y="402" class="note">ratiometric</text>
+
+      <!-- ================= THE WORLD ================= -->
+      <!-- syringe mechanism -->
+      <text x="868" y="96" class="ref">Syringe pump</text>
+      <text x="868" y="111" class="note">/world/syringe</text>
+      <circle cx="905" cy="155" r="24" class="box"/>
+      <text x="905" y="160" text-anchor="middle" class="ref">M</text>
+      <path d="M929 155 H960" class="w" stroke-dasharray="5 3"/>
+      <rect x="960" y="140" width="125" height="30" class="box" style="stroke-width:1.4"/>
+      <rect x="978" y="143" width="105" height="24" style="fill:var(--fluid)" opacity=".25"/>
+      <line x1="978" y1="140" x2="978" y2="170" stroke="currentColor" stroke-width="4"/>
+      <text x="868" y="200" class="note">stepper · lead screw · 10 mL syringe</text>
+      <text x="868" y="214" class="note">0.5 µL = 50 mU per microstep</text>
+
+      <!-- insulin line through the sensors to the patient -->
+      <path d="M1085 155 H1110 V470" class="fluid" marker-end="url(#arrF)"/>
+      <path d="M1110 285 H660" class="fluid"/>
+      <path d="M1110 380 H660" class="fluid"/>
+      <circle cx="1110" cy="285" r="4" style="fill:var(--fluid)"/>
+      <circle cx="1110" cy="380" r="4" style="fill:var(--fluid)"/>
+      <text x="868" y="278" class="note">flow</text>
+      <text x="868" y="373" class="note">line pressure</text>
+      <text x="1100" y="490" class="pin" text-anchor="end">patient</text>
+      <text x="1100" y="504" class="note" text-anchor="end">infusion set</text>
+
+      <!-- phone -->
+      <rect x="870" y="512" width="64" height="96" rx="10" class="box"/>
+      <rect x="878" y="526" width="48" height="66" rx="2" style="fill:var(--paper);stroke:var(--rule)"/>
+      <text x="946" y="540" class="ref">Phone app</text>
+      <text x="946" y="556" class="note">on the host, Bumble</text>
+      <text x="946" y="570" class="note">via hci bridge</text>
+
+      <!-- USB -->
+      <rect x="870" y="630" width="130" height="40" class="box"/>
+      <text x="880" y="647" class="ref" style="font-size:12px">J1 USB 5 V</text>
+      <text x="880" y="662" class="note">/world/usb</text>
+
+      <!-- Li-ion cell -->
+      <line x1="890" y1="693" x2="890" y2="717" stroke="currentColor" stroke-width="2.4"/>
+      <line x1="898" y1="698" x2="898" y2="712" stroke="currentColor" stroke-width="4"/>
+      <line x1="906" y1="693" x2="906" y2="717" stroke="currentColor" stroke-width="2.4"/>
+      <line x1="914" y1="698" x2="914" y2="712" stroke="currentColor" stroke-width="4"/>
+      <text x="882" y="690" class="pin">+</text>
+      <path d="M914 705 H930" class="w"/>
+      <use href="#gnd" x="930" y="705"/>
+      <text x="950" y="700" class="ref" style="font-size:12px">BT1 Li-ion</text>
+      <text x="950" y="715" class="note">/world/battery · 0.15 mAh</text>
+    
+</svg>
