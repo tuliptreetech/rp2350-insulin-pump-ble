@@ -27,7 +27,7 @@ scans and hears the pump.
 Times are wall-clock seconds since the
 bridge started, which run close to the firmware's own clock (the emulator
 runs this image at about real time) but not in step with it. For the battery and the radio's current
-draw, run tools/battery_view.py alongside.
+draw, open the battery view (.emerson/views/battery.html) in Franklin alongside.
 
 Stdlib only, like the bridge, so it runs in the container `emerson run` starts.
 """

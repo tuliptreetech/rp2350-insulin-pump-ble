@@ -9,12 +9,14 @@
   --bg: #f6f7f9; --panel: #ffffff; --ink: #1b1f24; --muted: #5d6673; --grid: #e3e6ea; --border: #dde1e6;
   --sched: #8a929c; --cmd: #d9822b; --plunger: #2a6fdb; --meas: #8a4fd0; --insulin: #bcd4f6;
   --cut: #c93c3c; --ok: #2e8b57; --warn: #c98a00; --metal: #9aa3ad; --tube: #c8cdd3;
+  --err-bg: #fdecec; --err-line: #f1b5b5; --info-bg: #eef1f4;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #111418; --panel: #1a1e24; --ink: #e6e9ed; --muted: #98a2ae; --grid: #2a3038; --border: #2a3038;
     --sched: #7d8691; --cmd: #f0a050; --plunger: #6ea0f5; --meas: #b48af0; --insulin: #2b4673;
     --cut: #ef6b6b; --ok: #5cc28a; --warn: #e3b341; --metal: #6c7580; --tube: #3a414a;
+    --err-bg: #3a1c1f; --err-line: #6b2c31; --info-bg: #20252c;
   }
 }
 * { box-sizing: border-box; }
@@ -91,10 +93,22 @@ th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: l
 th { color: var(--muted); font-weight: 600; }
 td.dim { color: var(--muted); }
 td.bad { color: var(--cut); font-weight: 600; }
+.feedbar { position: sticky; top: 0; z-index: 20; display: none; gap: 12px; align-items: flex-start;
+  padding: 10px 16px; border-bottom: 1px solid; }
+.feedbar.on { display: flex; }
+.feedbar.err { background: var(--err-bg); color: var(--cut); border-color: var(--err-line); }
+.feedbar.info { background: var(--info-bg); color: var(--muted); border-color: var(--border); }
+.feedbar .icon { font-size: 20px; line-height: 1.2; }
+.feedbar .what { font-weight: 600; }
+.feedbar .why { font-size: 13px; opacity: .9; overflow-wrap: anywhere; }
+body.stale main { opacity: .45; filter: grayscale(.7); transition: opacity .3s, filter .3s; }
 .scroll { max-height: 240px; overflow: auto; max-width: 100%; }
 </style>
 </head>
 <body>
+<div class="feedbar" id="feedbar" role="status" aria-live="polite">
+  <div class="icon" id="fb_icon"></div><div><div class="what" id="fb_what"></div><div class="why" id="fb_why"></div></div>
+</div>
 <main>
   <header>
     <h1>Pump delivery</h1>
@@ -226,11 +240,55 @@ td.bad { color: var(--cut); font-weight: 600; }
   </div>
 </main>
 
-<script src="/feed_watch.js"></script>
-<script>
+<script type="module">
+/* The pump's delivery mechanism, live: what the models say happened to the insulin next to what
+ * the firmware says it did.
+ *
+ *   - the models:   the plunger's displacement and the flow out of the syringe (/world/syringe
+ *                   signals), the STEP pulses the DRV8825 counted and the microsteps it lost to
+ *                   slip (/board/stepper), line pressure (/MEM/adc/abp_pressure), the flow
+ *                   sensor's air flag (/MEM/i2c0/slf3x)
+ *   - the firmware: its status lines on tty0 (reservoir, basal rate, steps, alarms), each burst's
+ *                   "N steps, M mU delivered, flow sensor integrated X nL" line, bolus requests,
+ *                   alarms raised and cleared
+ *
+ * The delivery chart has four cumulative lines, in units of insulin since the view started: what
+ * was prescribed (basal rate x time, plus the boluses asked for), the STEP pulses the firmware
+ * sent, how far the plunger actually moved, and what the flow sensor measured. On a healthy pump
+ * the last three agree (the sensor reads about 90 %). Step slip pulls the plunger under the
+ * pulses; an alarm that stops delivery, or a shutdown, flattens all three while the prescription
+ * keeps climbing.
+ *
+ * Buttons inject the models' faults. Boluses arrive over Bluetooth, so the page can't ask for
+ * one: run `tools/ble_host/run.sh phone bolus --bolus 2` on a bridge. */
+import { attach } from "/lib/emerson.js";
+
+const SYRINGE = "/world/syringe", STEPPER = "/board/stepper", FLOW = "/MEM/i2c0/slf3x",
+      PRESSURE = "/MEM/adc/abp_pressure", BATTERY = "/world/battery";  // battery: only for guest time
+
+// firmware/config.h
+const U_PER_STEP = 0.05;     // PUMP_MU_PER_STEP 50 mU
+const U_PER_UL = 0.1;        // U-100: 100 U/mL
+const VERIFY_MIN_STEPS = 8;
+
+const POLL_MS = 250, KEEP = 8000;  // samples kept: about half an hour of wall time
+
+const STATUS = /\[pump\] t=(?<t>\d+)s batt=\S+ \d+% left=\d+s res=(?<res>[\d.]+)U basal=(?<basal>[\d.]+)U\/h steps=(?<steps>\d+) alarms=(?<alarms>\S+) ble=(?<ble>\S+) .*?build=(?<build>\S+)/;
+const BANNER = /\[pump\] (?<build>\w+) build: basal (?<basal>\d+) mU\/h every (?<every>\d+)s.*?reservoir (?<res>\d+) mU/;
+const BURST = /\[pump\] (?<kind>basal|bolus): (?<steps>\d+) steps, (?<mu>\d+) mU delivered, flow sensor integrated (?<nl>-?\d+) nL/;
+const BOLUS_REQ = /\[pump\] bolus requested: (\d+) mU/;
+const BASAL_SET = /\[pump\] basal rate set to (\d+) mU\/h/;
+const RAISED = /\*\*\* ALARM: (\w+) \*\*\*/;
+const CLEARED = /--- cleared: (\w+) ---/;
+const SHUTDOWN = /\[pump\] SHUTDOWN: (.*)/;
+const COMMANDED = /\((\d+) microsteps commanded\)|\((\d+) of (\d+) commanded microsteps lost\)/;
+const SLIP = /slipping 1 in (\d+)/;
+const PSI = /(-?[\d.]+) psi \((0x[0-9a-f]+)\)/;
+const GUEST = /guest_seconds=([\d.]+)/;
+
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const $ = id => document.getElementById(id);
-let samples = [], gen = -1, since = -1, last = null;
+let samples = [], last = null;
 
 // From the README's alarm table: which alarms stop delivery.
 const STOPS = new Set(["OCCLUSION","PRESSURE_SENSOR_FAULT","AIR_IN_LINE","DRIVER_FAULT",
@@ -397,8 +455,6 @@ function mechanism(d, s) {
 
 function tiles(d) {
   const s = samples[samples.length-1], fw = d.fw || {}, md = d.model || {};
-  $("state").textContent = d.state;
-  $("state").style.color = d.state === "Running" ? css("--ok") : css("--muted");
   if (fw.build) $("build").textContent = `${fw.build} build · firmware t=${fw.t ?? "–"}s · ble=${fw.ble ?? "–"}`;
   if (!s) return;
   const total = (fw.res0 || 300);
@@ -434,36 +490,244 @@ function tiles(d) {
 
 function redraw() { Object.keys(charts).forEach(draw); drawLanes(); }
 
-// Says so, loudly, when the data stops: the viewer gone, or its reads of the session stopped.
-const feed = FeedWatch({ viewer: "pump_view.py",
-  restart: `emerson run -p ${location.port} tools/pump_view.py`
-         + (location.port === "8079" ? "" : ` --port ${location.port}`) });
 
-async function tick() {
+// -- the data: everything that belongs to one boot of the firmware ------------------------------
+
+let st;
+function clear() {
+  st = {
+    samples: [], events: [], bursts: [], console: [],
+    spans: [],            // [alarm, start, end or null]
+    fw: {},               // the last status line, parsed, plus the boot banner's constants
+    basalMuH: null,       // the basal rate the firmware is running, mU/h
+    schedU: 0,            // prescribed since the view started: basal x time + boluses asked
+    measNl: 0,            // the flow sensor's integrals, summed
+    base: null,           // [commanded steps, plunger uL] at the first sample
+    shutdown: null,       // [t, why]
+    injected: {},         // faults set from this page that the models don't report back
+    model: {},
+    lastT: -1,
+  };
+  samples = st.samples;
+}
+
+function openSpan(name, t) {
+  if (!st.spans.some(s => s[0] === name && s[2] == null)) st.spans.push([name, t, null]);
+}
+function closeSpan(name, t) {
+  for (const s of st.spans) if (s[0] === name && s[2] == null) s[2] = t;
+}
+const event = (t, text) => { st.events.push([t, text]); st.events = st.events.slice(-60); };
+
+function banner_(m) {
+  st.fw.build = m.groups.build; st.fw.every = +m.groups.every; st.fw.res0 = +m.groups.res / 1000;
+  st.basalMuH = +m.groups.basal;
+}
+
+function line(text, t) {
+  st.console = st.console.concat(text).slice(-14);
+  let m;
+  if ((m = STATUS.exec(text))) {
+    const g = m.groups, alarms = g.alarms === "none" ? [] : g.alarms.split(",");
+    Object.assign(st.fw, { t: +g.t, res: +g.res, basal: +g.basal, steps: +g.steps, alarms, ble: g.ble, build: g.build });
+    st.basalMuH = +g.basal * 1000;
+    // The status line is the authority on which alarms are up (the view may have started after
+    // one was raised).
+    for (const s of st.spans) if (s[2] == null && !alarms.includes(s[0])) s[2] = t;
+    for (const a of alarms) openSpan(a, t);
+  } else if ((m = BANNER.exec(text))) {
+    banner_(m);
+    event(t, `boot: ${m.groups.build} build, basal ${(m.groups.basal / 1000).toFixed(2)} U/h every ${m.groups.every} s`);
+  } else if ((m = BURST.exec(text))) {
+    const steps = +m.groups.steps, nl = +m.groups.nl, commandedNl = steps * U_PER_STEP / U_PER_UL * 1000;
+    st.measNl += nl;
+    st.bursts.push({
+      t, kind: m.groups.kind, steps, u: m.groups.mu / 1000, meas_u: nl / 1000 * U_PER_UL,
+      pct: commandedNl ? Math.round(100 * nl / commandedNl) : null, verified: steps >= VERIFY_MIN_STEPS,
+    });
+    st.bursts = st.bursts.slice(-200);
+    st.fw.last_burst = t;
+  } else if ((m = BOLUS_REQ.exec(text))) {
+    st.schedU += m[1] / 1000;
+    event(t, `bolus requested: ${(m[1] / 1000).toFixed(2)} U`);
+  } else if ((m = BASAL_SET.exec(text))) {
+    st.basalMuH = +m[1];
+    event(t, `basal rate set to ${(m[1] / 1000).toFixed(2)} U/h`);
+  } else if ((m = RAISED.exec(text))) {
+    openSpan(m[1], t); event(t, `ALARM ${m[1]}`);
+  } else if ((m = CLEARED.exec(text))) {
+    closeSpan(m[1], t); event(t, `cleared ${m[1]}`);
+  } else if ((m = SHUTDOWN.exec(text))) {
+    st.shutdown = [t, m[1]]; event(t, `SHUTDOWN: ${m[1]}`);
+  }
+}
+
+// The console from before the view opened, which Franklin keeps: the boot banner (the basal
+// interval and reservoir size) and the last status line. Their times are unknown, so nothing from
+// here goes on the charts or the event list. This is Franklin's own console endpoint, not part of
+// emerson.js; without it the page fills in from the next status line.
+async function backfill(token) {
+  let text = "";
   try {
-    const d = await feed.get(`/data?since=${since}`);
-    if (d.busy) throw new Error("busy");   // the viewer is waiting on the emulator; the banner says how long
-    if (d.gen !== gen || feed.restarted) {   // a reset session, or a new viewer: start over
-      const first = gen === -1 && !feed.restarted;
-      samples = []; since = -1; gen = d.gen;
-      if (!first) { setTimeout(tick, 0); return; }
-    }
-    samples = samples.concat(d.samples).slice(-8000);
-    if (samples.length) since = samples[samples.length-1].t;
-    last = d;
-    tiles(d);
-    redraw();
-  } catch (e) { /* feed_watch shows it */ }
-  setTimeout(tick, 400);
+    const r = await fetch("/query_session_history", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, device_name: "tty0", HistoryType: "Serial" }) });
+    const dec = new TextDecoder();
+    for (const e of (await r.json()).events || []) if (e.name === "tty0") text += dec.decode(Uint8Array.from(e.data), { stream: true });
+  } catch { return; }
+  for (const l of text.split(/\r?\n/)) {
+    let m;
+    if ((m = BANNER.exec(l))) banner_(m);
+    else if (STATUS.test(l)) line(l, 0);
+  }
+  st.spans = []; st.console = [];
 }
 
-async function send(cmd, arg) {
-  const r = await (await fetch("/", { method: "POST", body: JSON.stringify({ cmd, arg }) })).json();
-  $("msg").textContent = r.ok ? "" : r.out;  // only failures; the page itself shows what changed
+function snapshot() {
+  return {
+    fw: st.fw, bursts: st.bursts.slice(-40), events: st.events.slice(-40), spans: st.spans,
+    basal_u_h: st.basalMuH != null ? st.basalMuH / 1000 : null, model: st.model,
+    shutdown: st.shutdown, console: st.console, state: session?.state ?? "?",
+  };
 }
-document.querySelectorAll("button[data-cmd]").forEach(b => b.onclick = () => send(b.dataset.cmd, b.dataset.arg));
+
+// -- the banner: red, with the page dimmed, when the data stops; grey when the session is paused
+
+const title = document.title;
+function feedbar(level, icon, what, why) {
+  $("feedbar").className = level ? `feedbar on ${level}` : "feedbar";
+  $("fb_icon").textContent = icon || ""; $("fb_what").textContent = what || ""; $("fb_why").textContent = why || "";
+  document.body.classList.toggle("stale", level === "err");
+  document.title = level === "err" ? `⚠ ${title}` : title;
+}
+
+let session = null;
+
+async function main() {
+  let m;
+  try {
+    m = await attach();
+  } catch (e) {
+    feedbar("err", "⚠", "No session to show", `${e.message}. Start one ('emerson start'), then open this view from Franklin's Views list.`);
+    return;
+  }
+  session = m;
+  const dev = Object.fromEntries([SYRINGE, STEPPER, FLOW, PRESSURE, BATTERY].map(p => [p, m.device(p)]));
+
+  // Console lines wait here for the next poll, which stamps them with its guest time.
+  const pending = [], dec = new TextDecoder();
+  let buf = "";
+  m.subscribeBroker("tty0", bytes => {
+    buf += dec.decode(bytes, { stream: true });
+    const lines = buf.split("\n"); buf = lines.pop();
+    for (const l of lines) { const s = l.replace(/\r$/, ""); if (s.trim()) pending.push(s); }
+  });
+  clear();
+  await backfill(m.token);
+
+  async function models() {
+    const [disp, flow, stat, pr, fl] = await Promise.all([
+      dev[SYRINGE].readSignal("displacement"), dev[SYRINGE].readSignal("flow"),
+      dev[STEPPER].invokeAction("get_status"), dev[PRESSURE].invokeAction("get_pressure"),
+      dev[FLOW].invokeAction("get_flow"),
+    ]);
+    const c = COMMANDED.exec(stat);
+    const [commanded, lost] = !c ? [null, null] : c[1] != null ? [+c[1], 0] : [+c[3], +c[2]];
+    const slip = SLIP.exec(stat), pm = PSI.exec(pr), outFault = /output (open|short)/.exec(pr);
+    return {
+      disp: disp.value, flow: flow.value, commanded, lost,
+      faults: {
+        nfault: stat.includes("asserted") ? stat.split(";")[0] : null,
+        slip: slip ? +slip[1] : 0,
+        occluded: pr.includes(", occluded"),
+        pressure_out: outFault ? outFault[1] : null,
+        air: fl.includes("[air in line]"),
+        crc: st.injected.crc || 0,
+      },
+      psi: pm ? +pm[1] : null,
+      code: pm ? parseInt(pm[2], 16) : null,
+    };
+  }
+
+  async function poll() {
+    const t = +GUEST.exec(await dev[BATTERY].invokeAction("get_charge"))[1];
+    if (t + 1e-9 < st.lastT) clear();               // time went backwards: the session was reset
+    for (const l of pending.splice(0)) line(l, t);
+    if (t === st.lastT && st.samples.length) return; // paused: nothing new
+    const md = await models();
+    if (st.base == null) st.base = [md.commanded || 0, md.disp];
+    else if (st.basalMuH != null && st.lastT >= 0) st.schedU += st.basalMuH / 1000 * (t - st.lastT) / 3600;
+    st.lastT = t;
+    st.samples.push({
+      t, sched: st.schedU,
+      cmd: ((md.commanded || 0) - st.base[0]) * U_PER_STEP,
+      plunger: (md.disp - st.base[1]) * U_PER_UL,
+      meas: st.measNl / 1000 * U_PER_UL,
+      flow: md.flow, psi: md.psi,
+    });
+    if (st.samples.length > KEEP) st.samples.splice(0, st.samples.length - KEEP);
+    samples = st.samples;
+    st.model = { disp_ul: md.disp, commanded: md.commanded, lost: md.lost, code: md.code, faults: md.faults };
+  }
+
+  // Polls that fail, or one that hangs, mean the data has stopped.
+  let started = null, failedSince = null, why = "";
+  function feed() {
+    const now = Date.now();
+    const hung = started && now - started > 4000, failing = failedSince && now - failedSince > 1500;
+    if (hung || failing) {
+      const secs = Math.round((now - (failedSince ?? started)) / 1000);
+      feedbar("err", "⚠", `No data from the session for ${secs} s`,
+        (hung ? "Franklin hasn't answered the last read. " : `${why}. `) +
+        "If the session was stopped or replaced, open this view again from Franklin on the new one.");
+    } else if (m.state && !m.isRunning()) {
+      feedbar("info", "❚❚", `Session ${m.state.toLowerCase()}: nothing new until it runs`, "press Go, or run 'emerson ctl go'");
+    } else {
+      feedbar(null);
+    }
+  }
+  m.every(POLL_MS, async () => {
+    started = Date.now();
+    try { await poll(); failedSince = null; }
+    catch (e) { failedSince ??= Date.now(); why = e.message; }
+    finally { started = null; }
+    last = snapshot();
+    tiles(last); redraw(); feed();
+  });
+  setInterval(feed, 1000);
+
+  let lastTick = null;
+  m.onState(({ state, tickCount }) => {
+    if (lastTick != null && tickCount < lastTick) clear();  // a reset
+    lastTick = tickCount;
+    $("state").textContent = state.name ?? state;
+    $("state").style.color = m.isRunning() ? css("--ok") : css("--muted");
+  });
+
+  // The buttons. The page itself shows what changed, so only failures are reported.
+  const act = (path, verb, args) => () => dev[path].invokeAction(verb, args);
+  const commands = {
+    go: () => m.go(),
+    pause: () => m.pause(),
+    occlude: act(PRESSURE, "set_occluded", "true"),
+    unocclude: act(PRESSURE, "set_occluded", "false"),
+    pressure_fault: a => dev[PRESSURE].invokeAction("set_output_fault", a),
+    air: act(FLOW, "set_air_in_line", "true"),
+    no_air: act(FLOW, "set_air_in_line", "false"),
+    crc: async a => { await dev[FLOW].invokeAction("set_crc_error_period", String(parseInt(a, 10))); st.injected.crc = parseInt(a, 10); },
+    driver_fault: a => dev[STEPPER].invokeAction("inject_fault", a),
+    clear_fault: act(STEPPER, "clear_fault"),
+    slip: a => dev[STEPPER].invokeAction("set_step_slip", String(parseInt(a, 10))),
+  };
+  async function send(cmd, arg) {
+    try { await commands[cmd](arg); $("msg").textContent = ""; }
+    catch (e) { $("msg").textContent = e.message; }
+  }
+  document.querySelectorAll("button[data-cmd]").forEach(b => b.onclick = () => send(b.dataset.cmd, b.dataset.arg));
+}
+
 window.addEventListener("resize", redraw);
-tick();
+redraw();
+main();
 </script>
 </body>
 </html>

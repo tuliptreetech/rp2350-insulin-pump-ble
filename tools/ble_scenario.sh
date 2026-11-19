@@ -27,10 +27,11 @@
 # (tools/ble_view.py) on http://localhost:8078, and when the phone is done waits
 # for Enter before stopping, so the page can still be looked at.
 #
-# PUMP_VIEW=8079 does the same for the delivery view (tools/pump_view.py),
-# started on the session before the phone runs, so it sees every step:
+# PUMP_VIEW=1 prints the address of the delivery view (.emerson/views/pump.html,
+# which Franklin serves) on the new session and waits for Enter before the phone
+# runs, so the view is open for every step; it too waits for Enter at the end:
 #
-#   PUMP_VIEW=8079 tools/ble_scenario.sh vulnerable bolus --bolus 2
+#   PUMP_VIEW=1 tools/ble_scenario.sh vulnerable bolus --bolus 2
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -76,23 +77,14 @@ if [ -n "$VIEW" ]; then
 fi
 
 PVIEW="${PUMP_VIEW:-}"
-if [ -n "$PVIEW" ] && ! port_free "$PVIEW"; then
-    echo "Port $PVIEW (PUMP_VIEW) is in use." >&2
-    exit 1
-fi
 
 out="build/scenario/$(date +%Y%m%d-%H%M%S)-$build"
 mkdir -p "$out"
 
 session=""
 bridge_pid=""
-view_pid=""
 cleanup() {
     set +e   # every step runs, whatever the one before it returned
-    if [ -n "$view_pid" ]; then
-        kill "$view_pid" 2>/dev/null
-        wait "$view_pid" 2>/dev/null
-    fi
     if [ -n "$bridge_pid" ]; then
         kill "$bridge_pid" 2>/dev/null
         wait "$bridge_pid" 2>/dev/null
@@ -125,17 +117,10 @@ until grep -q "listening on" "$out/bridge.log" 2>/dev/null; do
 done
 [ -n "$VIEW" ] && echo "traffic view on http://localhost:$VIEW"
 if [ -n "$PVIEW" ]; then
-    emerson run -p "$PVIEW" --session "$session" tools/pump_view.py --port "$PVIEW" --session "$session" \
-        > "$out/pump_view.log" 2>&1 &
-    view_pid=$!
-    until grep -q "pump view on" "$out/pump_view.log" 2>/dev/null; do
-        if ! kill -0 "$view_pid" 2>/dev/null; then
-            echo "the pump view didn't start; see $out/pump_view.log" >&2
-            exit 1
-        fi
-        sleep 0.5
-    done
-    echo "pump view on http://localhost:$PVIEW"
+    echo "pump view on http://localhost:10314/views/${EMERSON_PROJECT:-rp2350w}/$session/workspace/pump.html"
+    if [ -t 0 ]; then
+        read -r -p "open it, then press Enter to start the phone... " _ || true
+    fi
 fi
 
 set +e

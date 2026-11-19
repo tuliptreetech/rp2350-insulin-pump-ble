@@ -8,13 +8,13 @@
 :root {
   --bg: #f6f7f9; --panel: #ffffff; --ink: #1b1f24; --muted: #5d6673; --grid: #e3e6ea;
   --cell: #2a6fdb; --ocv: #8fb3ee; --fw: #d9822b; --cut: #c93c3c; --ok: #2e8b57; --warn: #c98a00;
-  --border: #dde1e6;
+  --border: #dde1e6; --err-bg: #fdecec; --err-line: #f1b5b5; --info-bg: #eef1f4;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #111418; --panel: #1a1e24; --ink: #e6e9ed; --muted: #98a2ae; --grid: #2a3038;
     --cell: #6ea0f5; --ocv: #3d5f99; --fw: #f0a050; --cut: #ef6b6b; --ok: #5cc28a; --warn: #e3b341;
-    --border: #2a3038;
+    --border: #2a3038; --err-bg: #3a1c1f; --err-line: #6b2c31; --info-bg: #20252c;
   }
 }
 * { box-sizing: border-box; }
@@ -65,13 +65,25 @@ pre { margin: 0; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
 .none { color: var(--ok); font-size: 13px; }
 #msg { color: var(--cut); font-size: 12px; }
 #msg:empty { display: none; }
+.feedbar { position: sticky; top: 0; z-index: 20; display: none; gap: 12px; align-items: flex-start;
+  padding: 10px 16px; border-bottom: 1px solid; }
+.feedbar.on { display: flex; }
+.feedbar.err { background: var(--err-bg); color: var(--cut); border-color: var(--err-line); }
+.feedbar.info { background: var(--info-bg); color: var(--muted); border-color: var(--border); }
+.feedbar .icon { font-size: 20px; line-height: 1.2; }
+.feedbar .what { font-weight: 600; }
+.feedbar .why { font-size: 13px; opacity: .9; overflow-wrap: anywhere; }
+body.stale main { opacity: .45; filter: grayscale(.7); transition: opacity .3s, filter .3s; }
 </style>
 </head>
 <body>
+<div class="feedbar" id="feedbar" role="status" aria-live="polite">
+  <div class="icon" id="f_icon"></div><div><div class="what" id="f_what"></div><div class="why" id="f_why"></div></div>
+</div>
 <main>
   <header>
     <h1>Pump battery</h1>
-    <span class="sub" id="build">waiting for the firmware…</span>
+    <span class="sub" id="build">connecting to the session…</span>
     <span class="pill" id="state">?</span>
   </header>
 
@@ -138,10 +150,29 @@ pre { margin: 0; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
   </div>
 </main>
 
-<script src="/feed_watch.js"></script>
-<script>
+<script type="module">
+/* The pump's battery, live: what the cell model says next to what the firmware says it thinks.
+ *
+ *   - the cell:     terminal and open-circuit voltage, current, state of charge
+ *                   (/world/battery: its `rail` and `current` signals, get_status, get_charge)
+ *   - the firmware: its VSYS reading, its %, its "seconds left" estimate and its alarms,
+ *                   parsed from the `[pump] t=...` status lines on tty0
+ *
+ * plotted against guest seconds. The gap between the two is the recall: the vulnerable build's
+ * "left=" comes from an assumed current, not the measured one. The buttons drive the session:
+ * go/pause, set the state of charge, plug or unplug USB, and set the bq25890's charge current (it
+ * powers up at 2 A, which fills this 0.15 mAh cell in about a second; 64 mA, its lowest step,
+ * takes about ten). */
+import { attach } from "/lib/emerson.js";
+
+const BATTERY = "/world/battery", USB = "/world/usb", VSYS = "/board/vsys", CHARGER = "/MEM/i2c0/bq25890";
+const CHRG_STAT = ["not charging", "pre-charge", "fast charge", "charge done"];
+const POLL_MS = 500, KEEP = 4000;  // samples kept: about half an hour of wall time
+const STATUS = /\[pump\] t=(\d+)s batt=(\d+)\.(\d{3})V (\d+)% left=(\d+)s .*?steps=(\d+) alarms=(\S+) ble=(\S+) .*?build=(\S+)/;
+const OCV = /open circuit ([\d.]+) V/;
+
+let samples = [], events = [], fw = {}, consoleLines = [], lastT = -1;
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-let samples = [], events = [], gen = -1, since = -1;
 
 const charts = {
   c_v:    { series: [["ocv","--ocv"],["v","--cell"],["fw_mv","--fw",1/1000]], ref: [3.45,"--cut"], fmt: v => v.toFixed(2)+" V", pad: 0.05 },
@@ -205,6 +236,7 @@ function draw(id) {
 
 const $ = id => document.getElementById(id);
 const fmtS = s => s == null ? "–" : s >= 120 ? (s/60).toFixed(1)+" min" : s.toFixed(0)+" s";
+const drawAll = () => Object.keys(charts).forEach(draw);
 
 // From the README's alarm table: which alarms stop delivery.
 const STOPS = new Set(["OCCLUSION","PRESSURE_SENSOR_FAULT","AIR_IN_LINE","DRIVER_FAULT",
@@ -231,7 +263,7 @@ function power(s) {
   $("p_icon").textContent = icon; $("p_what").textContent = what; $("p_why").textContent = why;
 }
 
-function alarms(fw) {
+function alarms() {
   const list = fw.alarms && fw.alarms !== "none" ? fw.alarms.split(",") : [];
   const box = $("alarms");
   if (!fw.alarms) { box.innerHTML = '<span class="lbl">Active alarms</span><span class="none">–</span>'; return; }
@@ -242,11 +274,13 @@ function alarms(fw) {
     : `<span class="chip warn">⚠ ${a} <small>warning</small></span>`).join("");
 }
 
-function tiles(d) {
-  const s = samples[samples.length-1], fw = d.fw || {};
-  $("state").textContent = d.state;
-  $("state").style.color = d.state === "Running" ? css("--ok") : css("--muted");
+function tiles() {
+  const s = samples[samples.length-1];
   if (fw.build) $("build").textContent = `${fw.build} build · firmware t=${fw.t}s · ble=${fw.ble}`;
+  else $("build").textContent = "waiting for the firmware…";
+  $("console").textContent = consoleLines.join("\n");
+  $("events").textContent = events.map(([t,e]) => `${t.toFixed(1).padStart(7)} s  ${e}`).join("\n") || "none yet";
+  alarms();
   if (!s) return;
   $("t_v").textContent = s.v.toFixed(3)+" V";
   $("t_ocv").textContent = s.ocv != null ? `open circuit ${s.ocv.toFixed(3)} V` : "";
@@ -258,44 +292,137 @@ function tiles(d) {
   $("t_left").textContent = fw.left != null ? fmtS(fw.left) : "–";
   $("t_true").textContent = s.true_left != null ? `at the real draw: ${fmtS(s.true_left)} to empty` : "not draining";
   power(s);
-  alarms(fw);
   $("t_vsys").textContent = s.vsys != null ? s.vsys.toFixed(3)+" V" : "–";
   $("t_steps").textContent = fw.steps != null ? `${fw.steps} steps delivered` : "";
-  $("console").textContent = (d.console || []).join("\n");
-  $("events").textContent = events.map(([t,e]) => `${t.toFixed(1).padStart(7)} s  ${e}`).join("\n") || "none yet";
 }
 
-// Says so, loudly, when the data stops: the viewer gone, or its reads of the session stopped.
-const feed = FeedWatch({ viewer: "battery_view.py",
-  restart: `emerson run -p ${location.port} tools/battery_view.py`
-         + (location.port === "8077" ? "" : ` --port ${location.port}`) });
+// The banner: red, with the page dimmed, when the data stops; grey when the session is paused.
+const title = document.title;
+function banner(level, icon, what, why) {
+  $("feedbar").className = level ? `feedbar on ${level}` : "feedbar";
+  $("f_icon").textContent = icon || ""; $("f_what").textContent = what || ""; $("f_why").textContent = why || "";
+  document.body.classList.toggle("stale", level === "err");
+  document.title = level === "err" ? `⚠ ${title}` : title;
+}
 
-async function tick() {
+function forget() { samples = []; events = []; fw = {}; consoleLines = []; lastT = -1; }
+
+async function main() {
+  let m;
   try {
-    const d = await feed.get(`/data?since=${since}`);
-    if (d.busy) throw new Error("busy");   // the viewer is waiting on the emulator; the banner says how long
-    if (d.gen !== gen || feed.restarted) {   // a reset session, or a new viewer: start over
-      const first = gen === -1 && !feed.restarted;
-      samples = []; since = -1; gen = d.gen;
-      if (!first) { setTimeout(tick, 0); return; }
+    m = await attach();
+  } catch (e) {
+    banner("err", "⚠", "No session to show", `${e.message}. Start one ('emerson start'), then open this view from Franklin's Views list.`);
+    return;
+  }
+  const batt = m.device(BATTERY), usb = m.device(USB), vsys = m.device(VSYS), charger = m.device(CHARGER);
+
+  // The firmware's console: its status lines, and its alarm and shutdown messages as events.
+  const dec = new TextDecoder();
+  let buf = "";
+  m.subscribeBroker("tty0", bytes => {
+    buf += dec.decode(bytes, { stream: true });
+    const lines = buf.split("\n"); buf = lines.pop();
+    for (let line of lines) {
+      line = line.replace(/\r$/, "");
+      if (!line) continue;
+      consoleLines = consoleLines.concat(line).slice(-12);
+      const f = STATUS.exec(line);
+      if (f) {
+        fw = { t: +f[1], mv: +f[2]*1000 + +f[3], pct: +f[4], left: +f[5], steps: +f[6],
+               alarms: f[7], ble: f[8], build: f[9] };
+      } else if (line.includes("ALARM") || line.includes("SHUTDOWN")) {
+        events.push([m.guestSeconds ?? lastT, line.replace(/^[*\s]+|[*\s]+$/g, "")]);
+        events = events.slice(-30);
+      }
     }
-    samples = samples.concat(d.samples).slice(-4000);
-    if (samples.length) since = samples[samples.length-1].t;
-    events = d.events;
-    tiles(d);
-    Object.keys(charts).forEach(draw);
-  } catch (e) { /* feed_watch shows it */ }
-  setTimeout(tick, 500);
+  });
+
+  async function poll() {
+    const [charge, status, rail, cur, usbRail, vs, chg] = await Promise.all([
+      batt.invokeAction("get_charge"), batt.invokeAction("get_status"),
+      batt.readSignal("rail"), batt.readSignal("current"),
+      usb.invokeAction("get_rail"), vsys.readSignal("rail"),
+      // REG0B CHRG_STAT, bits 4:3; null if no charger is fitted
+      charger.getRegister("REG0B_SysStatus").then(r => CHRG_STAT[Number((r >> 3n) & 3n)], () => null),
+    ]);
+    const kv = Object.fromEntries([...String(charge).matchAll(/(\w+)=([-\d.]+)/g)].map(x => [x[1], +x[2]]));
+    const t = kv.guest_seconds ?? rail.seconds ?? 0;
+    if (t + 1e-9 < lastT) forget();          // time went backwards: the session was reset
+    if (t === lastT && samples.length) return; // paused: nothing new
+    lastT = t;
+    const amps = cur.value, cap = kv.remaining_mah ?? 0, ocv = OCV.exec(status);
+    samples.push({
+      t, v: rail.value, ocv: ocv ? +ocv[1] : null,
+      ma: amps * 1000,                          // signed; negative = draining
+      soc: (kv.soc ?? 0) * 100, mah: cap,
+      // what's actually left at today's draw, for comparison with the firmware's estimate
+      // (to empty, not to the 3.45 V cutoff: an upper bound)
+      true_left: amps < -1e-7 ? cap / (-amps * 1000) * 3600 : null,
+      fw_mv: fw.mv, fw_pct: fw.pct, fw_left: fw.left,
+      usb: String(usbRail).includes("(present)"), vsys: vs.value, chg,
+    });
+    if (samples.length > KEEP) samples = samples.slice(-KEEP);
+  }
+
+  // Polls that fail, or one that hangs, mean the data has stopped.
+  let started = null, failedSince = null, why = "";
+  function feed() {
+    const now = Date.now();
+    const hung = started && now - started > 4000, failing = failedSince && now - failedSince > 1500;
+    if (hung || failing) {
+      const secs = Math.round((now - (failedSince ?? started)) / 1000);
+      banner("err", "⚠", `No data from the session for ${secs} s`,
+        (hung ? "Franklin hasn't answered the last read. " : `${why}. `) +
+        "If the session was stopped or replaced, open this view again from Franklin on the new one.");
+    } else if (m.state && !m.isRunning()) {
+      banner("info", "❚❚", `Session ${m.state.toLowerCase()}: nothing new until it runs`, "press Go, or run 'emerson ctl go'");
+    } else {
+      banner(null);
+    }
+  }
+  m.every(POLL_MS, async () => {
+    started = Date.now();
+    try {
+      await poll();
+      failedSince = null;
+    } catch (e) {
+      failedSince ??= Date.now(); why = e.message;
+    } finally {
+      started = null;
+    }
+    tiles(); drawAll(); feed();
+  });
+  setInterval(feed, 1000);
+
+  let lastTick = null;
+  m.onState(({ state, tickCount }) => {
+    if (lastTick != null && tickCount < lastTick) forget();  // a reset
+    lastTick = tickCount;
+    $("state").textContent = state.name ?? state;
+    $("state").style.color = m.isRunning() ? css("--ok") : css("--muted");
+  });
+
+  // The controls. The page itself shows what changed, so only failures are reported.
+  const commands = {
+    go: () => m.go(),
+    pause: () => m.pause(),
+    soc: pct => batt.invokeAction("set_soc", Number(pct).toFixed(1)),
+    outage: () => usb.invokeAction("outage"),
+    restore: () => usb.invokeAction("restore"),
+    ichg: ma => charger.invokeAction("set_ichg", String(parseInt(ma, 10))),
+  };
+  async function send(cmd, arg) {
+    try { await commands[cmd](arg); $("msg").textContent = ""; }
+    catch (e) { $("msg").textContent = e.message; }
+  }
+  document.querySelectorAll("button[data-cmd]").forEach(b => b.onclick = () => send(b.dataset.cmd, b.dataset.arg));
+  $("setsoc").onclick = () => send("soc", $("soc").value);
 }
 
-async function send(cmd, arg) {
-  const r = await (await fetch("/", { method: "POST", body: JSON.stringify({ cmd, arg }) })).json();
-  $("msg").textContent = r.ok ? "" : r.out;  // only failures; the page itself shows what changed
-}
-document.querySelectorAll("button[data-cmd]").forEach(b => b.onclick = () => send(b.dataset.cmd, b.dataset.arg));
-$("setsoc").onclick = () => send("soc", $("soc").value);
-window.addEventListener("resize", () => Object.keys(charts).forEach(draw));
-tick();
+window.addEventListener("resize", drawAll);
+tiles(); drawAll();
+main();
 </script>
 </body>
 </html>

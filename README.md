@@ -277,7 +277,7 @@ emerson run -p 9000 -p 8078 tools/hci_bridge.py --console --view 8078          #
 With `PUMP_BLE_VIEW` set, the scenario waits for Enter after the phone is done,
 so the page stays up. Apart from the radio's state, the view only sees what
 crosses the bridge, so its times are the bridge's wall clock (close to pump
-time), and the current the radio draws is in `tools/battery_view.py`.
+time), and the current the radio draws is in the battery view.
 
 The radio model takes its current from the HCI: about 0.16 mA idle, 0.34 mA
 advertising at 500 ms, and 2.3 mA connected at 30 ms.
@@ -288,10 +288,26 @@ keep the link alive with an empty packet every connection interval by
 themselves. The view shows a connection bar with no ticks, while the radio
 still draws its connected current.
 
+### Watching the battery
+
+[.emerson/views/battery.html](.emerson/views/battery.html) is an Emerson view:
+Franklin (`http://localhost:10314`) lists it as *Pump Battery* under the open
+session's views and runs it against that session, with nothing else to start.
+Twice a second it reads the cell (`/world/battery`: voltage, open-circuit
+voltage, current, state of charge), USB, VSYS and the charger's status, and
+puts them next to what the firmware's `[pump]` status lines on tty0 say it
+thinks: its VSYS reading, its %, its `left=` and its alarms. The gap between
+the two `left` curves is the recall. Its buttons run and pause the session,
+set the state of charge, plug and unplug USB, and set the charger's current.
+To open it on a session that Franklin isn't showing (one `ble_scenario.sh`
+started), go to
+`http://localhost:10314/views/rp2350w/<token>/workspace/battery.html`.
+
 ### Watching delivery
 
-[tools/pump_view.py](tools/pump_view.py) serves a live page of the delivery
-mechanism, the way `battery_view.py` does for the cell. Four times a second it
+[.emerson/views/pump.html](.emerson/views/pump.html) is the Emerson view of the
+delivery mechanism, the way the battery view is for the cell: Franklin lists it
+as *Pump Delivery*. Four times a second it
 reads the models: the plunger's displacement and flow (`/world/syringe`), the
 STEP pulses the DRV8825 counted and the microsteps it lost to slip, line
 pressure, and the flow sensor's air flag. It puts them next to what the
@@ -312,14 +328,13 @@ integral, bolus requests, and alarms.
   output, add air, latch a driver fault, slip the lead screw, corrupt the flow
   sensor's CRCs.
 
-It is stdlib only and runs under `emerson run`. Boluses come over Bluetooth,
-so run it with a scenario. `PUMP_VIEW` starts the view on the scenario's
-session before the phone runs:
+Boluses come over Bluetooth, so run it with a scenario. `PUMP_VIEW=1` prints
+the view's address on the scenario's session and waits for Enter before the
+phone runs:
 
 ```sh
-PUMP_VIEW=8079 tools/ble_scenario.sh vulnerable bolus --bolus 3 --launches 4 --every 20
-# open http://localhost:8079; before a launch, press "1 in 4" (slip) or "Occlude"
-emerson run -p 8079 tools/pump_view.py               # by hand, on the recorded session
+PUMP_VIEW=1 tools/ble_scenario.sh vulnerable bolus --bolus 3 --launches 4 --every 20
+# open the address it prints, press Enter; before a launch, press "1 in 4" (slip) or "Occlude"
 ```
 
 At 4× a second the view misses a basal burst's flow (2 steps, about 20 ms), so

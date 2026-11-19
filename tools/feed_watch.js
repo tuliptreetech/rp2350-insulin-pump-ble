@@ -1,7 +1,7 @@
 /* The banner every live view shows when its data stops arriving. Served at /feed_watch.js by
- * battery_view.py, pump_view.py and the bridge's ble_view.py (see feed_watch.py).
+ * the bridge's ble_view.py (see feed_watch.py).
  *
- *   const feed = FeedWatch({ viewer: "pump_view.py", restart: "emerson run -p 8079 tools/pump_view.py" });
+ *   const feed = FeedWatch({ viewer: "hci_bridge.py", restart: "emerson run -p 9000 -p 8078 tools/hci_bridge.py --view 8078" });
  *   const d = await feed.get(`/data?since=${since}`);   // throws when the server doesn't answer
  *   if (feed.restarted) { ...start over: a new server... }
  *

@@ -1,16 +1,16 @@
 """
 How fresh a live view's data is, for the page to show (tools/feed_watch.js).
 
-The views (battery_view.py, pump_view.py, and the bridge's ble_view.py) each
-read the emulator in a loop and serve what they read. When the reading stops,
-because the session stopped or the emulator went away, the server may still
-be answering for a few seconds with data that no longer moves. A Feed records
-when the loop last read the emulator successfully and what went wrong since,
-and every /data answer carries its report(), so the page can say so rather
-than show a frozen picture as if it were live. When the server itself goes
-away, the page notices on its own: its requests fail.
+The bridge's traffic view (ble_view.py) reads the emulator in a loop and
+serves what it reads. When the reading stops, because the session stopped or
+the emulator went away, the server may still be answering for a few seconds
+with data that no longer moves. A Feed records when the loop last read the
+emulator successfully and what went wrong since, and every /data answer
+carries its report(), so the page can say so rather than show a frozen
+picture as if it were live. When the server itself goes away, the page
+notices on its own: its requests fail.
 
-Stdlib only, like the views.
+Stdlib only, like the bridge.
 """
 
 import os

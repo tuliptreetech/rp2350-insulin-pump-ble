@@ -33,8 +33,8 @@ service, read status, and subscribe to history, which starts a sync. Then:
     bolus of --bolus units (default 1), and stays connected until a status
     push shows the reservoir down by that much (delivered), or --timeout
     seconds pass (cut short or never started), then hangs up. One launch
-    unless --launches says more, --every seconds apart. tools/pump_view.py
-    shows the plunger move.
+    unless --launches says more, --every seconds apart. The pump view
+    (.emerson/views/pump.html) shows the plunger move.
 
 The vulnerable build answers every relaunch with the whole history log at a
 fast connection interval; the hardened build sends only what was never
