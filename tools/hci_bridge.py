@@ -44,6 +44,7 @@ BROKER = "ble_central"
 CONSOLE = "tty0"
 RADIO = "/board/cyw43439"
 RADIO_POLL_S = 0.5   # how often --view asks the radio model what the pump's radio is doing
+RADIO_RETRY_S = 2.0  # and, after a failure, how long until it asks again
 
 H4_NAMES = {0x01: "CMD", 0x02: "ACL", 0x03: "SCO", 0x04: "EVT", 0x05: "ISO"}
 
@@ -210,13 +211,21 @@ def serve(machine, port, verbose, console, view=None):
                         tap.record("in", pkt)
                     counts["to_ctl"] += 1
 
+            # The radio's state is also the view's evidence that the session still answers: the
+            # page warns when these reads stop succeeding (tools/feed_watch.py).
             if radio is not None and time.monotonic() >= next_radio:
                 next_radio = time.monotonic() + RADIO_POLL_S
                 try:
                     tap.radio_status(str(radio.invoke_action("get_radio_power")))
-                except Exception as e:  # noqa: BLE001 - the view does without it
-                    log(f"can't read the radio's state ({e}); the view shows advertising only as the phone hears it")
-                    radio = None
+                    tap.session_state = str(machine.state)
+                    if tap.feed.failures:
+                        log("reading the radio's state again")
+                    tap.feed.ok()
+                except Exception as e:  # noqa: BLE001 - the view does without it, and says so
+                    if not tap.feed.failures:
+                        log(f"can't read the radio's state ({e}); retrying every {RADIO_RETRY_S:g} s")
+                    tap.feed.failed(e)
+                    next_radio = time.monotonic() + RADIO_RETRY_S
 
             if tty:
                 for line in console_lines(tty, tty_state):
@@ -254,6 +263,9 @@ def main():
             serve(machine, args.port, args.verbose, args.console, args.view)
         except KeyboardInterrupt:
             pass
+        except EOFError as e:   # the broker subscription closed under us: the session stopped
+            log(f"the session went away ({e}). Start a new one, then the bridge again.")
+            sys.exit(1)
 
 
 if __name__ == "__main__":

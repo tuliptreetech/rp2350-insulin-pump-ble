@@ -138,6 +138,7 @@ pre { margin: 0; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
   </div>
 </main>
 
+<script src="/feed_watch.js"></script>
 <script>
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 let samples = [], events = [], gen = -1, since = -1;
@@ -264,17 +265,26 @@ function tiles(d) {
   $("events").textContent = events.map(([t,e]) => `${t.toFixed(1).padStart(7)} s  ${e}`).join("\n") || "none yet";
 }
 
+// Says so, loudly, when the data stops: the viewer gone, or its reads of the session stopped.
+const feed = FeedWatch({ viewer: "battery_view.py",
+  restart: `emerson run -p ${location.port} tools/battery_view.py`
+         + (location.port === "8077" ? "" : ` --port ${location.port}`) });
+
 async function tick() {
   try {
-    const d = await (await fetch(`/data?since=${since}`)).json();
-    if ($("msg").textContent.startsWith("lost the server")) $("msg").textContent = "";
-    if (d.gen !== gen) { samples = []; since = -1; gen = d.gen; }
+    const d = await feed.get(`/data?since=${since}`);
+    if (d.busy) throw new Error("busy");   // the viewer is waiting on the emulator; the banner says how long
+    if (d.gen !== gen || feed.restarted) {   // a reset session, or a new viewer: start over
+      const first = gen === -1 && !feed.restarted;
+      samples = []; since = -1; gen = d.gen;
+      if (!first) { setTimeout(tick, 0); return; }
+    }
     samples = samples.concat(d.samples).slice(-4000);
     if (samples.length) since = samples[samples.length-1].t;
     events = d.events;
     tiles(d);
     Object.keys(charts).forEach(draw);
-  } catch (e) { $("msg").textContent = "lost the server: " + e; }
+  } catch (e) { /* feed_watch shows it */ }
   setTimeout(tick, 500);
 }
 

@@ -42,6 +42,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from feed_watch import Feed, send_js
+
 KEEP = 20000     # packets kept for the page
 HEX_BYTES = 48   # bytes of each packet shown as hex
 
@@ -174,6 +176,8 @@ class Tap:
         self.radio = None         # the pump's radio as the model reports it: state, uA, intervals
         self.radio_spans = []     # [state, start, end or None]
         self.phone = False        # a phone's host attached to the bridge
+        self.feed = Feed("the emulator session")   # the bridge's reads of the radio model
+        self.session_state = None # the session's run state, as the bridge last read it
         self.marks = []           # (t, text): the phone's host detaching
         self.totals = {"out": [0, 0], "in": [0, 0]}   # packets, bytes
         self.frags = {}           # (direction, handle) -> bytearray of an L2CAP PDU being reassembled
@@ -573,11 +577,24 @@ class Tap:
 
     # -- what the page reads --------------------------------------------------
 
+    def _notice(self):
+        """A neutral note for the page: nothing is broken, but nothing new will come."""
+        st = self.session_state
+        if st and st.lower() != "running":
+            return {"what": f"Session {st.lower()}: no traffic until it runs",
+                    "why": "press Go on the battery or delivery view, or run 'emerson ctl go'"}
+        if not self.phone:
+            return {"what": "No phone attached to the bridge",
+                    "why": "packets flow only while one is: tools/ble_host/run.sh phone periodic "
+                           "(or once, crash-loop, bolus). The pump's radio state still comes from the model."}
+        return None
+
     def snapshot(self, since):
         with self.lock:
             self._expire_adv()
             new = [p for p in self.packets if p["n"] > since] if since >= 0 else list(self.packets)
             return {
+                "feed": self.feed.report(self._notice()),
                 "t0": time.time() - (time.monotonic() - self.t0),
                 "now": self.now(),
                 "packets": new[-5000:],
@@ -615,7 +632,9 @@ def serve(tap, port, host):
             self.wfile.write(body)
 
         def do_GET(self):
-            if self.path.startswith("/data"):
+            if self.path.startswith("/feed_watch.js"):
+                send_js(self)
+            elif self.path.startswith("/data"):
                 since = int(self.path.partition("since=")[2] or -1)
                 self._send(json.dumps(tap.snapshot(since)).encode(), "application/json")
             else:

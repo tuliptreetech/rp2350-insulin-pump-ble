@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pump Delivery</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #1b1f24; --muted: #5d6673; --grid: #e3e6ea; --border: #dde1e6;
+  --sched: #8a929c; --cmd: #d9822b; --plunger: #2a6fdb; --meas: #8a4fd0; --insulin: #bcd4f6;
+  --cut: #c93c3c; --ok: #2e8b57; --warn: #c98a00; --metal: #9aa3ad; --tube: #c8cdd3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111418; --panel: #1a1e24; --ink: #e6e9ed; --muted: #98a2ae; --grid: #2a3038; --border: #2a3038;
+    --sched: #7d8691; --cmd: #f0a050; --plunger: #6ea0f5; --meas: #b48af0; --insulin: #2b4673;
+    --cut: #ef6b6b; --ok: #5cc28a; --warn: #e3b341; --metal: #6c7580; --tube: #3a414a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1200px; margin: 0 auto; padding: 16px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 12px; }
+h1 { font-size: 18px; margin: 0; }
+.sub { color: var(--muted); }
+.pill { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.tile { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+.tile .k { color: var(--muted); font-size: 12px; }
+.tile .v { font-size: 22px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.tile .s { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tile .v.bad { color: var(--cut); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 8px; }
+@media (max-width: 480px) { .grid { grid-template-columns: 1fr; } }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+.card h2 { font-size: 13px; margin: 0 0 4px; font-weight: 600; }
+.card .note { color: var(--muted); font-size: 12px; margin: 0 0 4px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+.legend i { display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin-right: 4px; border-radius: 2px; }
+.legend i.dash { background: repeating-linear-gradient(90deg, var(--sched) 0 4px, transparent 4px 7px) !important; }
+canvas { width: 100%; height: 200px; display: block; }
+canvas.tall { height: 240px; }
+canvas.lanes { height: 120px; }
+.controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 8px; margin: 12px 0; }
+.ctl { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+.ctl .k { color: var(--muted); font-size: 12px; margin-bottom: 6px; display: flex; justify-content: space-between; gap: 8px; }
+.ctl .k b { font-weight: 600; color: var(--ink); }
+.ctl .k b.on { color: var(--cut); }
+.ctl .row { display: flex; flex-wrap: wrap; gap: 6px; }
+button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--border);
+  border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+code { white-space: normal; word-break: break-all; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--bg); padding: 1px 4px; border-radius: 4px; }
+pre { margin: 0; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap;
+  word-break: break-all; color: var(--muted); max-height: 240px; overflow: auto; }
+.status { display: flex; align-items: center; gap: 14px; background: var(--panel); border: 1px solid var(--border);
+  border-left: 6px solid var(--muted); border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; }
+.status .icon { font-size: 24px; line-height: 1; width: 28px; text-align: center; }
+.status .what { font-size: 16px; font-weight: 600; }
+.status .why { color: var(--muted); font-size: 13px; }
+.status.ok { border-left-color: var(--ok); } .status.ok .what { color: var(--ok); }
+.status.bolus { border-left-color: var(--plunger); } .status.bolus .what { color: var(--plunger); }
+.status.stop { border-left-color: var(--cut); } .status.stop .what { color: var(--cut); }
+.alarms { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
+.alarms .lbl { color: var(--muted); font-size: 12px; margin-right: 4px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; border: 1px solid; }
+.chip small { font-weight: 400; opacity: .85; }
+.chip.stop { color: var(--cut); border-color: var(--cut); }
+.chip.warn { color: var(--warn); border-color: var(--warn); }
+.none { color: var(--ok); font-size: 13px; }
+#msg { color: var(--cut); font-size: 12px; margin: -4px 0 8px; }
+#msg:empty { display: none; }
+/* the mechanism */
+.mech { margin-bottom: 12px; }
+.mech svg { width: 100%; height: auto; display: block; }
+.mech text { font: 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: var(--muted); }
+.mech text.big { font-size: 13px; font-weight: 600; fill: var(--ink); font-variant-numeric: tabular-nums; }
+.mech text.bad { fill: var(--cut); font-weight: 600; }
+.mech .box { fill: var(--panel); stroke: var(--muted); stroke-width: 1.5; }
+.mech .box.bad { stroke: var(--cut); stroke-width: 2.5; }
+.mech .tube { stroke: var(--tube); stroke-width: 8; fill: none; stroke-linecap: round; }
+.mech .drops { stroke: var(--plunger); stroke-width: 3; fill: none; stroke-dasharray: 2 10; opacity: 0; }
+.mech .drops.on { opacity: 1; animation: flow .5s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -12; } }
+@media (prefers-reduced-motion: reduce) { .mech .drops.on { animation: none; } }
+table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 3px 6px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+th { color: var(--muted); font-weight: 600; }
+td.dim { color: var(--muted); }
+td.bad { color: var(--cut); font-weight: 600; }
+.scroll { max-height: 240px; overflow: auto; max-width: 100%; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Pump delivery</h1>
+    <span class="sub" id="build">waiting for the firmware…</span>
+    <span class="pill" id="state">?</span>
+  </header>
+
+  <div class="status" id="status">
+    <div class="icon" id="s_icon">·</div>
+    <div><div class="what" id="s_what">Waiting for samples…</div><div class="why" id="s_why"></div></div>
+  </div>
+
+  <div class="card mech">
+    <svg viewBox="0 0 860 170" role="img" aria-label="The syringe pump: stepper, lead screw, syringe, tubing, flow and pressure sensors, patient">
+      <!-- driver + motor -->
+      <rect class="box" id="m_drv" x="8" y="48" width="92" height="74" rx="6"/>
+      <text x="54" y="70" text-anchor="middle" class="big">DRV8825</text>
+      <text x="54" y="86" text-anchor="middle">+ stepper</text>
+      <text x="54" y="108" text-anchor="middle" id="m_nfault">nFAULT ok</text>
+      <!-- lead screw -->
+      <line x1="100" y1="85" x2="200" y2="85" stroke="var(--metal)" stroke-width="6"/>
+      <line x1="100" y1="85" x2="200" y2="85" stroke="var(--panel)" stroke-width="6" stroke-dasharray="2 4"/>
+      <text x="150" y="70" text-anchor="middle">lead screw</text>
+      <text x="150" y="110" text-anchor="middle" id="m_slip"></text>
+      <!-- plunger rod + head; x of the head set by script -->
+      <line id="m_rod" x1="200" y1="85" x2="220" y2="85" stroke="var(--metal)" stroke-width="6"/>
+      <rect x="194" y="62" width="8" height="46" rx="2" fill="var(--metal)"/>
+      <!-- barrel: 230..550 -->
+      <rect id="m_ins" x="230" y="57" width="320" height="56" fill="var(--insulin)"/>
+      <rect id="m_head" x="226" y="55" width="10" height="60" rx="2" fill="var(--ink)" opacity=".75"/>
+      <rect x="226" y="52" width="324" height="66" rx="4" fill="none" stroke="var(--muted)" stroke-width="1.5"/>
+      <path d="M550 74 L566 80 L566 90 L550 96" fill="var(--insulin)" stroke="var(--muted)" stroke-width="1.5"/>
+      <text x="388" y="40" text-anchor="middle" class="big" id="m_res">– U in the syringe</text>
+      <text x="388" y="138" text-anchor="middle" id="m_disp"></text>
+      <!-- tubing to the patient -->
+      <path class="tube" d="M566 85 L792 85"/>
+      <path class="drops" id="m_drops" d="M566 85 L792 85"/>
+      <!-- air bubble -->
+      <circle id="m_air" cx="584" cy="85" r="5" fill="var(--panel)" stroke="var(--cut)" stroke-width="2" opacity="0"/>
+      <!-- flow sensor -->
+      <rect class="box" id="m_flowbox" x="600" y="66" width="62" height="38" rx="5"/>
+      <text x="631" y="82" text-anchor="middle" class="big">SLF3S</text>
+      <text x="631" y="97" text-anchor="middle">flow</text>
+      <text x="631" y="124" text-anchor="middle" class="big" id="m_flow">–</text>
+      <text x="631" y="139" text-anchor="middle" id="m_flowsub"></text>
+      <!-- pressure sensor, teed off the line -->
+      <line x1="706" y1="85" x2="706" y2="60" stroke="var(--tube)" stroke-width="4"/>
+      <rect class="box" id="m_presbox" x="678" y="26" width="56" height="34" rx="5"/>
+      <text x="706" y="41" text-anchor="middle" class="big">ABP</text>
+      <text x="706" y="54" text-anchor="middle">pressure</text>
+      <text x="706" y="16" text-anchor="middle" class="big" id="m_psi">–</text>
+      <!-- occlusion clamp, downstream of the pressure sensor -->
+      <g id="m_clamp" opacity="0">
+        <path d="M752 66 L752 104 M762 66 L762 104" stroke="var(--cut)" stroke-width="4" stroke-linecap="round"/>
+        <text x="757" y="124" text-anchor="middle" class="bad">occluded</text>
+      </g>
+      <text x="800" y="89" class="big">patient</text>
+    </svg>
+  </div>
+
+  <div class="tiles">
+    <div class="tile"><div class="k">Reservoir (syringe model)</div><div class="v" id="t_res">–</div><div class="s" id="t_resfw"></div></div>
+    <div class="tile"><div class="k">Plunger moved (since view start)</div><div class="v" id="t_plunger">–</div><div class="s" id="t_plungerul"></div></div>
+    <div class="tile"><div class="k">STEP pulses sent</div><div class="v" id="t_cmd">–</div><div class="s" id="t_cmdsub"></div></div>
+    <div class="tile"><div class="k">Lost to slip</div><div class="v" id="t_lost">–</div><div class="s" id="t_lostsub">counted by the DRV8825</div></div>
+    <div class="tile"><div class="k">Behind prescription</div><div class="v" id="t_gap">–</div><div class="s" id="t_gapsub"></div></div>
+    <div class="tile"><div class="k">Basal rate</div><div class="v" id="t_basal">–</div><div class="s" id="t_basalsub"></div></div>
+  </div>
+
+  <div class="alarms" id="alarms"><span class="lbl">Active alarms</span><span class="none">–</span></div>
+
+  <div class="controls">
+    <div class="ctl"><div class="k">Session</div>
+      <div class="row"><button data-cmd="go">▶ Go</button><button data-cmd="pause">❚❚ Pause</button></div></div>
+    <div class="ctl"><div class="k"><span>Line (ABP sees it)</span><b id="f_occ">–</b></div>
+      <div class="row"><button data-cmd="occlude">Occlude</button><button data-cmd="unocclude">Clear</button></div></div>
+    <div class="ctl"><div class="k"><span>Pressure sensor output</span><b id="f_pout">–</b></div>
+      <div class="row"><button data-cmd="pressure_fault" data-arg="open">Open</button>
+        <button data-cmd="pressure_fault" data-arg="short">Short</button>
+        <button data-cmd="pressure_fault" data-arg="none">Fix</button></div></div>
+    <div class="ctl"><div class="k"><span>Air in line (SLF3S flag)</span><b id="f_air">–</b></div>
+      <div class="row"><button data-cmd="air">Add bubble</button><button data-cmd="no_air">Clear</button></div></div>
+    <div class="ctl"><div class="k"><span>Driver (nFAULT)</span><b id="f_nfault">–</b></div>
+      <div class="row"><button data-cmd="driver_fault" data-arg="overcurrent">Overcurrent</button>
+        <button data-cmd="driver_fault" data-arg="thermal">Thermal</button>
+        <button data-cmd="clear_fault">Clear</button></div></div>
+    <div class="ctl"><div class="k"><span>Lead screw slip</span><b id="f_slip">–</b></div>
+      <div class="row"><button data-cmd="slip" data-arg="4">1 in 4</button><button data-cmd="slip" data-arg="2">1 in 2</button>
+        <button data-cmd="slip" data-arg="0">Off</button></div></div>
+    <div class="ctl"><div class="k"><span>Flow sensor CRC errors</span><b id="f_crc">–</b></div>
+      <div class="row"><button data-cmd="crc" data-arg="1">Every word</button><button data-cmd="crc" data-arg="0">Off</button></div></div>
+    <div class="ctl"><div class="k"><span>Bolus</span></div>
+      <div class="note" style="font-size:12px;color:var(--muted)">Arrives over Bluetooth:
+        <code>tools/ble_host/run.sh phone bolus --bolus 2</code></div></div>
+  </div>
+  <div id="msg"></div>
+
+  <div class="grid">
+    <div class="card"><h2>Insulin delivered, cumulative</h2>
+      <div class="legend"><span><i class="dash"></i>prescribed (basal × time + boluses asked)</span>
+        <span><i style="background:var(--cmd)"></i>STEP pulses (firmware)</span>
+        <span><i style="background:var(--plunger)"></i>plunger moved (model)</span>
+        <span><i style="background:var(--meas)"></i>flow sensor measured</span></div>
+      <canvas id="c_del" class="tall"></canvas></div>
+    <div class="card"><h2>Line pressure</h2>
+      <div class="legend"><span><i style="background:var(--plunger)"></i>ABP, psi</span>
+        <span><i style="background:var(--cut)"></i>8 psi: OCCLUSION</span>
+        <span><i style="background:var(--warn)"></i>7 psi: clears</span></div>
+      <canvas id="c_psi" class="tall"></canvas></div>
+    <div class="card"><h2>Flow out of the syringe</h2>
+      <p class="note">The model's flow, sampled 4× a second. A bolus runs at 3000 µL/min for seconds; a basal burst
+        lasts about 20 ms and mostly falls between samples, which is why the delivery chart is cumulative.</p>
+      <div class="legend"><span><i style="background:var(--plunger)"></i>µL/min</span></div>
+      <canvas id="c_flow"></canvas></div>
+    <div class="card"><h2>Alarms</h2>
+      <p class="note">Red stops delivery, amber warns. Firmware seconds, over the same span as the charts.</p>
+      <canvas id="c_lanes" class="lanes"></canvas></div>
+  </div>
+
+  <div class="grid" style="margin-top:8px">
+    <div class="card"><h2>Bursts: commanded vs flow sensor</h2>
+      <p class="note">The firmware checks a burst of ≥ 8 steps and raises UNDER_DELIVERY under 80 %. A healthy one reads about 90 %.</p>
+      <div class="scroll"><table>
+        <thead><tr><th>t</th><th>kind</th><th>steps</th><th>commanded</th><th>sensor</th><th>%</th></tr></thead>
+        <tbody id="bursts"><tr><td colspan="6" class="dim">no bursts yet</td></tr></tbody>
+      </table></div></div>
+    <div class="card"><h2>Events</h2><pre id="events"></pre>
+      <h2 style="margin-top:10px">Console (tty0)</h2><pre id="console"></pre></div>
+  </div>
+</main>
+
+<script src="/feed_watch.js"></script>
+<script>
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const $ = id => document.getElementById(id);
+let samples = [], gen = -1, since = -1, last = null;
+
+// From the README's alarm table: which alarms stop delivery.
+const STOPS = new Set(["OCCLUSION","PRESSURE_SENSOR_FAULT","AIR_IN_LINE","DRIVER_FAULT",
+                       "BATTERY_CUTOFF","EMPTY_RESERVOIR"]);
+
+const charts = {
+  c_del:  { series: [["sched","--sched",true],["cmd","--cmd"],["plunger","--plunger"],["meas","--meas"]],
+            fmt: v => v.toFixed(2)+" U", zero: true },
+  c_psi:  { series: [["psi","--plunger"]], refs: [[8,"--cut"],[7,"--warn"]], fmt: v => v.toFixed(1), zero: true },
+  c_flow: { series: [["flow","--plunger"]], fmt: v => v.toFixed(0), zero: true },
+};
+
+function frame(cv) {
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,H);
+  g.font = "11px ui-monospace, Menlo, monospace"; g.fillStyle = css("--muted");
+  return [g, W, H];
+}
+const span = () => [samples[0].t, Math.max(samples[samples.length-1].t, samples[0].t + 1)];
+
+function xAxis(g, X, t0, t1, y) {
+  g.fillStyle = css("--muted"); g.textBaseline = "top";
+  for (let i = 0; i <= 4; i++) {
+    const t = t0+(t1-t0)*i/4; g.textAlign = i === 4 ? "right" : i === 0 ? "left" : "center";
+    g.fillText(t.toFixed(0)+" s", X(t), y);
+  }
+}
+
+function draw(id) {
+  const cfg = charts[id], [g, W, H] = frame($(id));
+  const L = 56, R = 8, T = 6, B = 20, pw = W-L-R, ph = H-T-B;
+  if (samples.length < 2) { g.fillText("no samples yet — press Go", L, T+ph/2); return; }
+  const [t0, t1] = span();
+  let lo = Infinity, hi = -Infinity;
+  for (const s of samples) for (const [k] of cfg.series) {
+    const v = s[k]; if (v == null) continue; lo = Math.min(lo,v); hi = Math.max(hi,v);
+  }
+  for (const [v] of cfg.refs || []) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  if (cfg.zero) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+  if (!isFinite(lo)) { lo = 0; hi = 1; }
+  if (hi - lo < 1e-6) hi = lo + (id === "c_del" ? 0.1 : 1);
+  hi += (hi-lo)*0.05;
+  const X = t => L + (t-t0)/(t1-t0)*pw, Y = v => T + (1-(v-lo)/(hi-lo))*ph;
+
+  g.strokeStyle = css("--grid"); g.lineWidth = 1; g.textAlign = "right"; g.textBaseline = "middle";
+  for (let i = 0; i <= 4; i++) {
+    const v = lo + (hi-lo)*i/4, y = Y(v);
+    g.beginPath(); g.moveTo(L,y); g.lineTo(L+pw,y); g.stroke(); g.fillText(cfg.fmt(v), L-4, y);
+  }
+  xAxis(g, X, t0, t1, T+ph+4);
+  if (last && last.shutdown && last.shutdown[0] >= t0) {   // the shutdown, as a line
+    g.strokeStyle = css("--cut"); g.setLineDash([3,3]); const x = X(last.shutdown[0]);
+    g.beginPath(); g.moveTo(x,T); g.lineTo(x,T+ph); g.stroke(); g.setLineDash([]);
+  }
+  for (const [v, col] of cfg.refs || []) {
+    g.strokeStyle = css(col); g.setLineDash([6,4]); g.beginPath();
+    g.moveTo(L,Y(v)); g.lineTo(L+pw,Y(v)); g.stroke(); g.setLineDash([]);
+  }
+  for (const [k, col, dashed] of cfg.series) {
+    g.strokeStyle = css(col); g.lineWidth = 2; g.setLineDash(dashed ? [5,4] : []); g.beginPath();
+    let pen = false;
+    for (const s of samples) {
+      const v = s[k]; if (v == null) { pen = false; continue; }
+      const x = X(s.t), y = Y(v); pen ? g.lineTo(x,y) : g.moveTo(x,y); pen = true;
+    }
+    g.stroke(); g.setLineDash([]);
+  }
+}
+
+function drawLanes() {
+  const [g, W, H] = frame($("c_lanes"));
+  const L = W < 360 ? 96 : 150, R = 8, T = 4, B = 20, pw = W-L-R;
+  if (samples.length < 2) { g.fillText("no samples yet", 8, H/2); return; }
+  const [t0, t1] = span(), X = t => L + (Math.max(t0, Math.min(t1, t))-t0)/(t1-t0)*pw;
+  const names = [...new Set((last.spans || []).filter(s => s[2] == null || s[2] >= t0).map(s => s[0]))];
+  xAxis(g, X, t0, t1, H-B+4);
+  if (!names.length) { g.textAlign = "left"; g.textBaseline = "middle"; g.fillStyle = css("--ok");
+    g.fillText("no alarms in this window", 8, (H-B)/2); return; }
+  const lh = Math.min(20, (H-T-B)/names.length);
+  names.forEach((n, i) => {
+    const y = T + i*lh, col = css(STOPS.has(n) ? "--cut" : "--warn");
+    g.fillStyle = css("--muted"); g.textAlign = "right"; g.textBaseline = "middle";
+    const short = L < 150 && n.length > 11 ? n.slice(0,10)+"…" : n;
+    g.fillText(short, L-6, y+lh/2);
+    g.fillStyle = col;
+    for (const [name, a, b] of last.spans) if (name === n) {
+      const x0 = X(a), x1 = X(b == null ? t1 : b);
+      g.fillRect(x0, y+2, Math.max(2, x1-x0), lh-4);
+    }
+  });
+}
+
+const U = v => v == null ? "–" : v.toFixed(2)+" U";
+
+function statusBanner(d, s) {
+  const fw = d.fw || {}, alarms = fw.alarms || [], stops = alarms.filter(a => STOPS.has(a));
+  let cls, icon, what, why;
+  if (d.shutdown) {
+    cls = "stop"; icon = "⛔"; what = "Shut down: no insulin";
+    why = `${d.shutdown[1]} at ${d.shutdown[0].toFixed(0)} s · ${U(s.sched - s.plunger)} behind the prescription and growing`;
+  } else if (stops.length) {
+    cls = "stop"; icon = "⛔"; what = `Delivery stopped: ${stops.join(", ")}`;
+    why = "basal bursts are skipped, not made up, while this lasts";
+  } else if (s.flow > 100) {
+    cls = "bolus"; icon = "💉"; what = "Bolus running";
+    why = `${s.flow.toFixed(0)} µL/min out of the syringe`;
+  } else if (fw.build) {
+    cls = "ok"; icon = "✓"; what = `Delivering basal · ${d.basal_u_h != null ? d.basal_u_h.toFixed(2) : "–"} U/h`;
+    const every = fw.every || 60, ago = fw.last_burst != null ? s.t - fw.last_burst : null;
+    why = `a burst every ${every} s` + (ago != null ? ` · last one ${ago.toFixed(0)} s ago` : " · none seen yet");
+  } else {
+    cls = ""; icon = "·"; what = "Waiting for the firmware's console…";
+    why = "status lines come every 5 s once it's running";
+  }
+  $("status").className = "status " + cls;
+  $("s_icon").textContent = icon; $("s_what").textContent = what; $("s_why").textContent = why;
+}
+
+function alarmChips(fw) {
+  const box = $("alarms"), list = [...(fw.alarms || [])];
+  if (!fw.alarms) { box.innerHTML = '<span class="lbl">Active alarms</span><span class="none">–</span>'; return; }
+  if (!list.length) { box.innerHTML = '<span class="lbl">Active alarms</span><span class="none">✓ none</span>'; return; }
+  list.sort((a, b) => STOPS.has(b) - STOPS.has(a));
+  box.innerHTML = '<span class="lbl">Active alarms</span>' + list.map(a => STOPS.has(a)
+    ? `<span class="chip stop">⛔ ${a} <small>delivery stopped</small></span>`
+    : `<span class="chip warn">⚠ ${a} <small>warning</small></span>`).join("");
+}
+
+function mechanism(d, s) {
+  const md = d.model || {}, f = md.faults || {}, fw = d.fw || {};
+  const total = (fw.res0 || 300) * 10;                      // µL in a full syringe
+  const used = Math.min(total, Math.max(0, md.disp_ul || 0));
+  const xHead = 226 + 314 * used / total;                    // the head's left edge, 226..540
+  $("m_head").setAttribute("x", xHead.toFixed(1));
+  $("m_rod").setAttribute("x2", xHead.toFixed(1));
+  $("m_ins").setAttribute("x", (xHead+10).toFixed(1));
+  $("m_ins").setAttribute("width", Math.max(0, 550-xHead-10).toFixed(1));
+  $("m_res").textContent = `${((total-used)/10).toFixed(2)} U in the syringe`;
+  $("m_disp").textContent = `plunger at ${md.commanded != null ? (md.commanded - (md.lost||0)) : "–"} microsteps · ${used.toFixed(1)} µL displaced`;
+  $("m_drops").classList.toggle("on", s.flow > 1 && !f.occluded);
+  $("m_flow").textContent = `${s.flow.toFixed(0)} µL/min`;
+  $("m_flowsub").textContent = f.crc ? `CRC bad 1 in ${f.crc}` : "";
+  $("m_flowbox").classList.toggle("bad", !!f.crc || !!f.air);
+  $("m_air").setAttribute("opacity", f.air ? 1 : 0);
+  $("m_psi").textContent = f.pressure_out ? `output ${f.pressure_out}` : s.psi != null ? `${s.psi.toFixed(2)} psi` : "–";
+  $("m_psi").setAttribute("class", f.pressure_out || (s.psi || 0) >= 8 ? "big bad" : "big");
+  $("m_presbox").classList.toggle("bad", !!f.pressure_out);
+  $("m_clamp").setAttribute("opacity", f.occluded ? 1 : 0);
+  $("m_drv").classList.toggle("bad", !!f.nfault);
+  $("m_nfault").textContent = f.nfault ? "nFAULT low" : "nFAULT ok";
+  $("m_nfault").setAttribute("class", f.nfault ? "bad" : "");
+  $("m_slip").textContent = f.slip ? `slips 1 in ${f.slip}` : "";
+  $("m_slip").setAttribute("class", f.slip ? "bad" : "");
+
+  const flag = (id, on, txt) => { $(id).textContent = txt; $(id).className = on ? "on" : ""; };
+  flag("f_occ", f.occluded, f.occluded ? "occluded" : "open");
+  flag("f_pout", f.pressure_out, f.pressure_out || "ok");
+  flag("f_air", f.air, f.air ? "bubble" : "none");
+  flag("f_nfault", f.nfault, f.nfault ? "asserted" : "released");
+  flag("f_slip", f.slip, f.slip ? `1 in ${f.slip}` : "off");
+  flag("f_crc", f.crc, f.crc ? `1 in ${f.crc}` : "off");
+}
+
+function tiles(d) {
+  const s = samples[samples.length-1], fw = d.fw || {}, md = d.model || {};
+  $("state").textContent = d.state;
+  $("state").style.color = d.state === "Running" ? css("--ok") : css("--muted");
+  if (fw.build) $("build").textContent = `${fw.build} build · firmware t=${fw.t ?? "–"}s · ble=${fw.ble ?? "–"}`;
+  if (!s) return;
+  const total = (fw.res0 || 300);
+  $("t_res").textContent = U(total - (md.disp_ul || 0)/10);
+  $("t_resfw").textContent = fw.res != null ? `firmware says ${U(fw.res)}` : "";
+  $("t_plunger").textContent = U(s.plunger);
+  $("t_plungerul").textContent = `${(s.plunger*10).toFixed(1)} µL`;
+  $("t_cmd").textContent = U(s.cmd);
+  $("t_cmdsub").textContent = md.commanded != null ? `${md.commanded} microsteps in all` : "";
+  $("t_lost").textContent = md.lost != null ? `${md.lost} steps` : "–";
+  $("t_lost").classList.toggle("bad", md.lost > 0);
+  $("t_lostsub").textContent = md.lost ? `${(md.lost*0.05).toFixed(2)} U never left the syringe` : "counted by the DRV8825";
+  const gap = s.sched - s.plunger;
+  $("t_gap").textContent = U(gap);
+  $("t_gap").classList.toggle("bad", gap > Math.max(0.15, (d.basal_u_h || 0) * (fw.every || 60) / 3600 * 1.5));
+  $("t_gapsub").textContent = `prescribed ${U(s.sched)} since t=${samples[0].t.toFixed(0)} s`;
+  $("t_basal").textContent = d.basal_u_h != null ? `${d.basal_u_h.toFixed(2)} U/h` : "–";
+  $("t_basalsub").textContent = d.basal_u_h != null
+    ? `${(d.basal_u_h / 0.05 / 3600 * (fw.every || 60)).toFixed(1)} steps per ${fw.every || 60} s burst` : "";
+  statusBanner(d, s);
+  alarmChips(fw);
+  mechanism(d, s);
+
+  $("bursts").innerHTML = (d.bursts || []).slice().reverse().map(b => {
+    const pc = b.pct == null ? "–" : b.pct + " %";
+    const cls = !b.verified ? "dim" : b.pct < 80 ? "bad" : "";
+    return `<tr><td>${b.t.toFixed(0)} s</td><td>${b.kind}</td><td>${b.steps}</td><td>${b.u.toFixed(2)} U</td>`
+         + `<td>${b.meas_u.toFixed(3)} U</td><td class="${cls}">${pc}${b.verified ? "" : " (too short to check)"}</td></tr>`;
+  }).join("") || '<tr><td colspan="6" class="dim">no bursts yet</td></tr>';
+  $("events").textContent = (d.events || []).map(([t,e]) => `${t.toFixed(1).padStart(7)} s  ${e}`).join("\n") || "none yet";
+  $("console").textContent = (d.console || []).join("\n");
+}
+
+function redraw() { Object.keys(charts).forEach(draw); drawLanes(); }
+
+// Says so, loudly, when the data stops: the viewer gone, or its reads of the session stopped.
+const feed = FeedWatch({ viewer: "pump_view.py",
+  restart: `emerson run -p ${location.port} tools/pump_view.py`
+         + (location.port === "8079" ? "" : ` --port ${location.port}`) });
+
+async function tick() {
+  try {
+    const d = await feed.get(`/data?since=${since}`);
+    if (d.busy) throw new Error("busy");   // the viewer is waiting on the emulator; the banner says how long
+    if (d.gen !== gen || feed.restarted) {   // a reset session, or a new viewer: start over
+      const first = gen === -1 && !feed.restarted;
+      samples = []; since = -1; gen = d.gen;
+      if (!first) { setTimeout(tick, 0); return; }
+    }
+    samples = samples.concat(d.samples).slice(-8000);
+    if (samples.length) since = samples[samples.length-1].t;
+    last = d;
+    tiles(d);
+    redraw();
+  } catch (e) { /* feed_watch shows it */ }
+  setTimeout(tick, 400);
+}
+
+async function send(cmd, arg) {
+  const r = await (await fetch("/", { method: "POST", body: JSON.stringify({ cmd, arg }) })).json();
+  $("msg").textContent = r.ok ? "" : r.out;  // only failures; the page itself shows what changed
+}
+document.querySelectorAll("button[data-cmd]").forEach(b => b.onclick = () => send(b.dataset.cmd, b.dataset.arg));
+window.addEventListener("resize", redraw);
+tick();
+</script>
+</body>
+</html>

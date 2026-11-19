@@ -130,6 +130,7 @@ td.num, th.num { text-align: right; white-space: nowrap; }
   </div>
 </main>
 
+<script src="/feed_watch.js"></script>
 <script>
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const $ = id => document.getElementById(id);
@@ -351,10 +352,16 @@ document.querySelectorAll("button[data-win]").forEach(b => b.onclick = () => {
 document.querySelector(`button[data-win="${win}"]`).classList.add("on");
 
 // ---- polling ------------------------------------------------------------------
+// Says so, loudly, when the data stops: the bridge gone, or its reads of the session stopped.
+const feed = FeedWatch({ viewer: "hci_bridge.py",
+  restart: `emerson run -p 9000 -p ${location.port} tools/hci_bridge.py --console --view ${location.port}` });
+
 async function tick() {
   try {
-    const r = await (await fetch(`/data?since=${since}`)).json();
-    if (t0 !== null && Math.abs(r.t0 - t0) > 1) { packets = []; since = -1; }   // a new bridge: start over
+    const r = await feed.get(`/data?since=${since}`);
+    if (feed.restarted || (t0 !== null && Math.abs(r.t0 - t0) > 1)) {   // a new bridge: start over
+      packets = []; since = -1; t0 = r.t0; setTimeout(tick, 0); return;
+    }
     t0 = r.t0;
     if (r.packets.length) {
       packets = packets.concat(r.packets).slice(-MAXPKTS);
@@ -363,7 +370,7 @@ async function tick() {
     d = r;
     $("msg").textContent = r.handles ? "" : "no build/generated GATT header found: characteristics show as handle numbers";
     tiles(); conns(); render(false); drawTimeline();
-  } catch (e) { $("msg").textContent = "lost the bridge: " + e; }
+  } catch (e) { /* feed_watch shows it */ }
   setTimeout(tick, 500);
 }
 window.addEventListener("resize", drawTimeline);

@@ -186,7 +186,7 @@ firmware (BTstack) ─gSPI─ CYW43439 model: pump controller ~ air ~ phone cont
 Each **launch** of the app does what a relaunch does on the phone: scan for
 PicoPump, connect, ask for a 185-byte ATT MTU as iOS does, discover the
 service, read status, and subscribe to history, which starts a sync. Then it
-does one of three things:
+does one of four things:
 
 - **Well-behaved launch:** waits for the end marker, acknowledges, and
   disconnects.
@@ -199,6 +199,13 @@ does one of three things:
   connecting. `--basal U/h` sets the basal rate and `--bolus U` requests a
   bolus on each launch. A bolus really runs the stepper: it uses reservoir,
   logs history and draws motor current.
+- **Bolus launch:** syncs and acknowledges, asks for one bolus of `--bolus`
+  units (default 1), and stays connected until a status push shows the
+  reservoir down by that much, or `--timeout` passes. It ends as
+  `bolus_delivered`, `bolus_short` (an alarm cut it off) or `bolus_refused`
+  (the pump's ATT error, such as `0x80`, not delivering). The amount it
+  reports is the pump's own count, so a slipping lead screw still reads as
+  delivered. The [delivery view](#watching-delivery) shows what really moved.
 
 | Mode | What it is |
 | --- | --- |
@@ -206,6 +213,7 @@ does one of three things:
 | `periodic --every S` | a well-behaved app syncing every S seconds |
 | `crash-loop --relaunch S` | the recall: a crashing launch, relaunched S seconds later, over and over |
 | `stay --for S --poll P` | an app left open: connected S seconds a launch, polling status every P; `--every` repeats it |
+| `bolus --bolus U` | one bolus of U units; `--launches N --every S` for more |
 
 Every launch prints one line, for example
 `launch 25 crash crashed connected 0.64s, 54 record(s) of 54 | batt 3978 mV 77% left=243s`.
@@ -279,6 +287,65 @@ Between GATT operations a connection crosses no HCI at all: the controllers
 keep the link alive with an empty packet every connection interval by
 themselves. The view shows a connection bar with no ticks, while the radio
 still draws its connected current.
+
+### Watching delivery
+
+[tools/pump_view.py](tools/pump_view.py) serves a live page of the delivery
+mechanism, the way `battery_view.py` does for the cell. Four times a second it
+reads the models: the plunger's displacement and flow (`/world/syringe`), the
+STEP pulses the DRV8825 counted and the microsteps it lost to slip, line
+pressure, and the flow sensor's air flag. It puts them next to what the
+firmware's console says: reservoir, basal rate, each burst's flow-sensor
+integral, bolus requests, and alarms.
+
+- **Mechanism:** the syringe drawn at the model's plunger position, with the
+  faults in force (clamp, bubble, nFAULT, slip) marked on it.
+- **Insulin delivered, cumulative:** what was prescribed (basal rate × time,
+  plus boluses asked for), the STEP pulses the firmware sent, how far the
+  plunger moved, and what the flow sensor measured. Slip pulls the plunger
+  under the pulses. An alarm that stops delivery, or a shutdown, flattens all
+  three while the prescription keeps climbing.
+- **Line pressure** against the 8 psi alarm and 7 psi clear thresholds, the
+  model's **flow**, an **alarm** timeline, and a **burst table**: commanded vs
+  measured, with the ≥ 8-step, 80 % check the firmware applies.
+- **Fault buttons:** occlude the line, open or short the pressure sensor's
+  output, add air, latch a driver fault, slip the lead screw, corrupt the flow
+  sensor's CRCs.
+
+It is stdlib only and runs under `emerson run`. Boluses come over Bluetooth,
+so run it with a scenario. `PUMP_VIEW` starts the view on the scenario's
+session before the phone runs:
+
+```sh
+PUMP_VIEW=8079 tools/ble_scenario.sh vulnerable bolus --bolus 3 --launches 4 --every 20
+# open http://localhost:8079; before a launch, press "1 in 4" (slip) or "Occlude"
+emerson run -p 8079 tools/pump_view.py               # by hand, on the recorded session
+```
+
+At 4× a second the view misses a basal burst's flow (2 steps, about 20 ms), so
+the delivery chart is cumulative and the burst table comes from the firmware's
+console. The occluded line holds its pressure between boluses: a 2 U bolus
+into it reaches about 4 psi, under the 8 psi threshold, and the next one trips
+`OCCLUSION` part-way and is cut short.
+
+### When a view's data stops
+
+All three pages (battery, traffic and delivery) say so when their data stops
+arriving, instead of freezing on the last picture. A red banner, a dimmed
+page and a ⚠ in the tab title mean one of two things:
+
+- **The viewer isn't answering.** Its process was stopped, or it exited
+  because its session went away. The battery and delivery viewers exit about
+  5 s after losing the session, and the bridge exits at once. The banner gives
+  the command that starts that viewer again. The page reconnects by itself
+  once it's back, so there's no need to reload it.
+- **The viewer is up, but its reads of the emulator have stopped.** The
+  banner shows the error.
+
+A grey banner is a note, not a failure: the session is paused, or (on the
+traffic view) no phone is attached to the bridge. The pages load the banner
+from [tools/feed_watch.js](tools/feed_watch.js). Each server reports how
+fresh its data is through [tools/feed_watch.py](tools/feed_watch.py).
 
 ## Tests
 

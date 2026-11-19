@@ -10,6 +10,7 @@ attached to the phone's controller through tools/hci_bridge.py (the
     tools/ble_host/run.sh phone periodic --every 30    # a well-behaved app
     tools/ble_host/run.sh phone crash-loop --relaunch 3  # the recall
     tools/ble_host/run.sh phone stay --for 60 --poll 10  # an app left open
+    tools/ble_host/run.sh phone bolus --bolus 2          # deliver one bolus
 
 Each *launch* of the app is what a relaunch does on the phone: scan for
 PicoPump, connect, ask for a larger ATT MTU as iOS does, discover the pump
@@ -27,7 +28,13 @@ service, read status, and subscribe to history, which starts a sync. Then:
     (5 s of pump time). It reads status every --poll seconds, optionally sets
     the basal rate (--basal U/h) and requests one bolus (--bolus U), and
     disconnects --for seconds after connecting. A bolus really runs the pump's
-    stepper: it uses reservoir, logs history and draws motor current.
+    stepper: it uses reservoir, logs history and draws motor current;
+  - a bolus launch syncs and acknowledges, subscribes to status, asks for a
+    bolus of --bolus units (default 1), and stays connected until a status
+    push shows the reservoir down by that much (delivered), or --timeout
+    seconds pass (cut short or never started), then hangs up. One launch
+    unless --launches says more, --every seconds apart. tools/pump_view.py
+    shows the plunger move.
 
 The vulnerable build answers every relaunch with the whole history log at a
 fast connection interval; the hardened build sends only what was never
@@ -216,10 +223,44 @@ async def stay(client, step, args, t_conn, result):
             result["polls"] += 1
 
 
+BOLUS_ERRORS = {0x80: "not delivering", 0x81: "one bolus at a time", 0x82: "bad amount",
+                0x83: "more than the reservoir holds"}
+
+
+async def bolus(client, step, args, result):
+    """Ask for one bolus and wait until the pump's status says it went out."""
+    units = args.bolus if args.bolus is not None else 1.0
+    pushed = asyncio.Queue()
+    await step(client.subscribe_status(pushed.put_nowait))
+    before = (await step(client.status()))["reservoir_u"]
+    err = await step(client.write_mu(UUID_BOLUS, milli(units)))
+    result.update(bolus_u=units, reservoir_before=before)
+    if err is not None:
+        result["bolus"] = f"refused 0x{err:02x} ({BOLUS_ERRORS.get(err, 'ATT error')})"
+        return
+    result["bolus"] = "ok"
+    t0 = time.monotonic()
+    st = None
+    while (left := args.timeout - (time.monotonic() - t0)) > 0:
+        try:
+            st = await step(pushed.get(), timeout=left)
+        except asyncio.TimeoutError:
+            break
+        if before - st["reservoir_u"] >= units - 1e-6 or any(
+                a in st["alarms"] for a in ("OCCLUSION", "AIR_IN_LINE", "DRIVER_FAULT", "EMPTY_RESERVOIR")):
+            break
+    if st is None:
+        st = await step(client.status())
+    result["status"] = st
+    result["reservoir_after"] = st["reservoir_u"]
+    result["delivered_u"] = round(before - st["reservoir_u"], 3)
+    result["bolus_s"] = round(time.monotonic() - t0, 2)
+
+
 async def launch(phone, n, args, crash):
     """One launch of the app. Returns a dict describing what happened."""
     t0 = time.monotonic()
-    mode = "crash" if crash else "stay" if args.mode == "stay" else "sync"
+    mode = "crash" if crash else args.mode if args.mode in ("stay", "bolus") else "sync"
     result = {"launch": n, "mode": mode, "outcome": None}
 
     addr = await find_pump(phone, args.scan_timeout)
@@ -278,6 +319,10 @@ async def launch(phone, n, args, crash):
             if mode == "stay":
                 await stay(client, step, args, t_conn, result)
                 result["outcome"] = "stayed"
+            elif mode == "bolus":
+                await bolus(client, step, args, result)
+                result["outcome"] = ("bolus_delivered" if result.get("delivered_u", 0) >= result["bolus_u"] - 1e-6
+                                     else "bolus_refused" if result["bolus"] != "ok" else "bolus_short")
             else:
                 if args.linger > 0:
                     await step(asyncio.sleep(args.linger), timeout=args.linger + 1)
@@ -316,6 +361,11 @@ def describe(r):
         for k in ("basal", "bolus"):
             if k in r:
                 s += f", {k} {r[k]}"
+    if r["mode"] == "bolus" and "bolus" in r:
+        s += f" | bolus {r['bolus_u']:.2f} U {r['bolus']}"
+        if "delivered_u" in r:
+            s += (f", reservoir {r['reservoir_before']:.2f} -> {r['reservoir_after']:.2f} U"
+                  f" (the pump counts {r['delivered_u']:.2f} U delivered, {r['bolus_s']:.1f}s)")
     if "error" in r and r["outcome"] not in ("dropped_by_pump",):
         s += f" | {r['error']}"
     return s
@@ -344,7 +394,8 @@ async def run(phone, args):
             elif args.give_up and now - last_seen >= args.give_up:
                 print(f"[phone] no pump for {now - last_seen:.0f}s: giving up", flush=True)
                 break
-            if args.mode == "once" or (args.launches and n >= args.launches):
+            if args.mode == "once" or (args.mode == "bolus" and not args.launches) \
+                    or (args.launches and n >= args.launches):
                 break
             if args.duration and now - start >= args.duration:
                 break
@@ -370,11 +421,11 @@ async def main(args):
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description="A scripted phone for the emulated pump.",
                                  formatter_class=argparse.ArgumentDefaultsHelpFormatter)
-    ap.add_argument("mode", nargs="?", default="once", choices=["once", "periodic", "crash-loop", "stay"])
+    ap.add_argument("mode", nargs="?", default="once", choices=["once", "periodic", "crash-loop", "stay", "bolus"])
     ap.add_argument("--bridge", default=DEFAULT_BRIDGE)
     g = ap.add_argument_group("app behaviour (wall-clock seconds)")
     g.add_argument("--every", type=float, default=30.0,
-                   help="periodic, stay: time from one launch's disconnect to the next launch")
+                   help="periodic, stay, bolus: time from one launch's disconnect to the next launch")
     g.add_argument("--linger", type=float, default=0.0,
                    help="once, periodic: how long a launch stays connected after acknowledging")
     g.add_argument("--relaunch", type=float, default=3.0, help="crash-loop: time from a crash to the relaunch")
@@ -387,7 +438,8 @@ def parse_args(argv=None):
     g.add_argument("--poll", type=float, default=10.0, help="stay: time between status reads (0: never)")
     g.add_argument("--basal", type=float, help="stay: set this basal rate, in U/h, on each launch")
     g.add_argument("--bolus", type=float,
-                   help="stay: request a bolus of this many units on each launch (really delivers)")
+                   help="stay, bolus: request a bolus of this many units on each launch (really delivers;"
+                        " bolus mode's default is 1)")
     g = ap.add_argument_group("run limits (wall-clock seconds)")
     g.add_argument("--launches", type=int, default=0, help="stop after this many launches (0: no limit)")
     g.add_argument("--duration", type=float, default=0.0, help="stop after this long (0: no limit)")

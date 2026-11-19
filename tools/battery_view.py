@@ -31,6 +31,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import emerson
+from feed_watch import Feed, send_js
 
 BATTERY = "/world/battery"
 USB = "/world/usb"
@@ -50,6 +51,7 @@ KV = re.compile(r"(\w+)=([-\d.]+)")
 class Sampler:
     def __init__(self, machine):
         self.m = machine
+        self.feed = Feed("the emulator session")
         self.lock = threading.Lock()  # one attached Machine, shared by poller and HTTP threads
         self.samples = []
         self.events = []      # (guest_s, text) for alarms / shutdown
@@ -135,9 +137,19 @@ class Sampler:
         }
         self.samples = (self.samples + [s])[-KEEP:]
 
+    def notice(self):
+        state = self.samples[-1]["state"] if self.samples else None
+        if state and state.lower() != "running":
+            return {"what": f"Session {state.lower()}: nothing new until it runs",
+                    "why": "press Go, or run 'emerson ctl go'"}
+        return None
+
     def snapshot(self, since):
-        with self.lock:
+        if not self.lock.acquire(timeout=1):   # the poller is stuck in a call to the emulator
+            return {"gen": self.gen, "busy": True, "feed": self.feed.report()}
+        try:
             return {
+                "feed": self.feed.report(self.notice()),
                 "gen": self.gen,
                 "samples": [s for s in self.samples if s["t"] > since],
                 "events": self.events[-30:],
@@ -145,6 +157,8 @@ class Sampler:
                 "console": self.console,
                 "state": self.samples[-1]["state"] if self.samples else "?",
             }
+        finally:
+            self.lock.release()
 
     def command(self, cmd, arg):
         with self.lock:
@@ -170,9 +184,11 @@ def run_poller(sampler):
     while True:
         try:
             sampler.poll()
+            sampler.feed.ok()
             failures = 0
         except Exception as e:  # ride out a hiccup, but not a session that's gone
             failures += 1
+            sampler.feed.failed(e)
             print("poll:", e, flush=True)
             if failures >= 10:
                 print("The session went away (stopped, replaced, or the emulator restarted). "
@@ -194,7 +210,9 @@ def handler_for(sampler, page):
             self.wfile.write(body)
 
         def do_GET(self):
-            if self.path.startswith("/data"):
+            if self.path.startswith("/feed_watch.js"):
+                send_js(self)
+            elif self.path.startswith("/data"):
                 since = float(self.path.partition("since=")[2] or -1)
                 self._send(200, json.dumps(sampler.snapshot(since)).encode(), "application/json")
             else:
