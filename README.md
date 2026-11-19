@@ -151,8 +151,8 @@ emerson ctl action /board/3v3 get_consumption    # per consumer, including /boar
 emerson ctl action /world/usb restore            # plug USB in (outage to unplug)
 ```
 
-Emerson runs this firmware at about real time (measured on the 1.1.1 image
-with the Bluetooth controllers: 35 s of pump time in 36 s of wall clock), so a
+Emerson runs this firmware at about real time (measured: 35 s of pump time in
+36 s of wall clock), so a
 scenario's "60 seconds" takes about a minute. Pump time is what counts; the
 phone and the traffic view keep wall-clock time.
 
@@ -288,7 +288,7 @@ Bluetooth suite runs on the host, where Bumble is:
 ```sh
 test/run_tests.sh               # firmware: both builds, 4 sessions in parallel
 test/run_tests.sh -k cutoff     # anything after goes to pytest
-test/ble/run_tests.sh           # Bluetooth: about 5 minutes, 4 workers
+test/ble/run_tests.sh           # Bluetooth: about 3 minutes, 4 workers
 ```
 
 Each test in either suite gets fresh sessions of its own and stops only the
@@ -331,11 +331,9 @@ cutoff.
 | `..._drains_the_vulnerable_pump_sooner_than_it_warns` | vulnerable | The recall. A crash loop from 60 % charge, each launch connected 2 s past its sync (`--hold 2`): every relaunch is accepted and sent the whole log. The pump shuts down, and its claim at `LOW_BATTERY` is at least 1.3× the time it actually had. |
 | `..._is_throttled_and_the_hardened_warning_holds` | hardened | The same loop gets refused, raises `EXCESSIVE_CONNECTIONS`, and the pump pauses advertising. Its claim at `LOW_BATTERY` is within 20 % of the truth. |
 
-For reference, the measured ratios of claim to truth:
-- vulnerable, well-behaved app, from a full cell: about 1.2×
-- vulnerable, this crash loop: about 1.55×
-- hardened, the same loop: about 0.9–0.95×
+For reference, the measured ratios of claim to truth, over four runs each:
+- vulnerable, this crash loop: 1.66–1.69× (claimed 108–110 s, ran 65 s)
+- hardened, the same loop: 0.87× (claimed 109 s, ran 125 s)
 
-The hold is what separates the vulnerable crash loop from normal use. Without
-it, a link stays up only for the sync, about 0.5 s on Bumble's instant virtual
-link, and the vulnerable ratio from 60 % was only about 1.27.
+With the hold, each launch stays connected about 2.8 s, and the crash loop
+gets through about 17 launches from 60 % to the cutoff.

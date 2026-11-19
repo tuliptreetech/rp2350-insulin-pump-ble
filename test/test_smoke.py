@@ -3,9 +3,9 @@ Smoke tests for the pump firmware, run against both builds.
 
 These check the firmware's own behaviour from its console, cross-checked
 against the models: boot, basal delivery, the battery reading, the low-battery
-warning and the cutoff shutdown. Nothing answers the `hci` broker here, so
-Bluetooth never comes up; it, and the connection-storm behaviour where the two
-builds differ, are test/ble's, which runs on the host with a Bumble controller.
+warning and the cutoff shutdown. Bluetooth comes up and advertises, but no
+phone attaches here; connections, and the connection-storm behaviour where the
+two builds differ, are test/ble's, which runs a phone on the host with Bumble.
 """
 
 import re

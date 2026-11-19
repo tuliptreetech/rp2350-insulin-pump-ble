@@ -16,8 +16,8 @@ from pump import BUILDS, Pump
 
 PROJECT = os.environ.get("EMERSON_PROJECT", "rp2350w")
 
-# test/ble runs on the host, against a Bumble controller (test/ble/run_tests.sh),
-# not in this container.
+# test/ble runs on the host, with Bumble as the phone's host stack
+# (test/ble/run_tests.sh), not in this container.
 collect_ignore = ["ble"]
 
 

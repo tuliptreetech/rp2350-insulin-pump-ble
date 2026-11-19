@@ -6,8 +6,9 @@ The firmware's only output a test can read is its console on uart0 (broker
 `tty0`): a banner, then a `[pump] t=...` status line every
 PUMP_BATT_PERIOD_S (5 s), plus `*** ALARM: X ***` and `[pump] SHUTDOWN: ...`
 lines as they happen. It takes no console input; commands arrive over
-Bluetooth, which needs a controller on the `hci` broker: test/ble attaches
-one, from the host.
+Bluetooth from a phone. The radio model's own controller brings Bluetooth up
+at boot, and test/ble attaches a phone, from the host, through the model's
+`ble_central` broker.
 
 Everything the firmware *claims* is checked where possible against what the
 models report: steps against the DRV8825's own count, volume against the
