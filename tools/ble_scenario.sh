@@ -32,6 +32,14 @@
 # runs, so the view is open for every step; it too waits for Enter at the end:
 #
 #   PUMP_VIEW=1 tools/ble_scenario.sh vulnerable bolus --bolus 2
+#
+# `relay` in place of the phone's mode runs tools/ble_host/relay.py instead:
+# a real phone, through the Mac's own Bluetooth, drives the pump until Ctrl-C.
+# The rest of the arguments go to the relay. USB power is plugged in first so
+# the tiny cell doesn't shut the pump down after about six minutes;
+# PUMP_ON_BATTERY=1 leaves it on the cell.
+#
+#   tools/ble_scenario.sh vulnerable relay
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -124,6 +132,14 @@ if [ -n "$PVIEW" ]; then
 fi
 
 set +e
+if [ "${1:-}" = relay ]; then
+    shift
+    if [ -z "${PUMP_ON_BATTERY:-}" ]; then
+        emerson ctl --session "$session" action /world/usb restore >/dev/null && echo "USB power plugged in"
+    fi
+    tools/ble_host/run.sh relay "$@" --bridge "tcp-client:127.0.0.1:$PORT" 2>&1 | tee "$out/relay.log"
+    exit "${PIPESTATUS[0]}"
+fi
 tools/ble_host/run.sh phone "$@" --bridge "tcp-client:127.0.0.1:$PORT" --jsonl "$out/phone.jsonl" \
     2>&1 | tee "$out/phone.log" | grep --line-buffered -v ' INFO \| DEBUG '
 status=${PIPESTATUS[0]}

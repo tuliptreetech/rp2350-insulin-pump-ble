@@ -253,6 +253,47 @@ emerson run -p 9000 tools/hci_bridge.py --console    # terminal 1; -v logs every
 tools/ble_host/run.sh phone crash-loop               # terminal 2
 ```
 
+### A real phone
+
+The emulated pump's air is simulated, so a real phone can't hear it.
+[tools/ble_host/relay.py](tools/ble_host/relay.py) stands in between. It
+advertises as `PicoPump` with the pump's service on the Mac's own Bluetooth,
+through CoreBluetooth. It passes each read, write and subscription from the
+phone on to the emulated pump, over the bridge, the way the scripted phone
+talks to it. The pump's answers, ATT errors and notifications come back to the
+phone. One command boots the pump and starts the bridge and the relay, until
+Ctrl-C:
+
+```sh
+tools/ble_scenario.sh vulnerable relay      # logs: build/scenario/<time>-vulnerable/relay.log
+```
+
+It plugs in USB power first, because the cell would shut the pump down within
+about six minutes. Set `PUMP_ON_BATTERY=1` to keep it on the cell. On the
+phone, a generic Bluetooth app such as nRF Connect or LightBlue connects to
+`PicoPump`. Values are little-endian, under service `7d1f0001-…`:
+
+| To | Write to | Example |
+| --- | --- | --- |
+| set basal 6.5 U/h (6500 mU/h) | `…0003` | `64 19` |
+| bolus 1 U (1000 mU) | `…0004` | `E8 03` |
+| watch status | `…0002` | enable notifications |
+
+The relay prints a line for each thing the phone does, such as
+`phone wrote bolus 1.00 U: ok` or `refused 0x81 (one bolus at a time)`.
+
+- CoreBluetooth doesn't tell a peripheral when a phone connects or
+  disconnects. So the relay connects to the pump on the phone's first request,
+  and hangs up `--idle` seconds (10) after the last one, once the phone has no
+  subscriptions.
+- If the pump drops the link, the phone stays connected to the Mac. Its next
+  request reconnects and restores its subscriptions.
+- The pump sees the relay's connection, not the phone's. Its radio draws the
+  emulated link's current, whatever the phone's connection does.
+- History records are split across notifications to fit the phone's ATT MTU.
+- The terminal needs Bluetooth permission (System Settings › Privacy &
+  Security › Bluetooth).
+
 ### Watching the traffic
 
 `--view PORT` makes the bridge serve a live page of every packet it relays, in
