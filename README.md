@@ -54,7 +54,7 @@ whole number of steps.
 - **Basal** is a burst of steps every 60 s, with the CPU asleep in between. The
   remainder that doesn't make a whole step carries to the next burst. At the
   default 6 U/h that's two steps a minute.
-- **Bolus** runs at 100 steps/s (0.5 U/s), up to 25 U, one at a time.
+- **Bolus** runs at 100 steps/s (5 U/s), up to 25 U, one at a time.
 - **Limits:** basal up to 10 U/h; a 300 U reservoir, with a warning under 20 U.
 - **Verification:** a burst of at least 8 steps is checked against the flow
   sensor's integral, and `UNDER_DELIVERY` is raised below 80 % of what was

@@ -134,7 +134,7 @@ text { font-family: var(--f-mono); font-size: 11px; fill: var(--ink); }
       <text x="206" y="604" class="pin hottext">CLK</text>
       <text x="300" y="592" text-anchor="middle" class="ref">U3 CYW43439</text>
       <text x="300" y="608" text-anchor="middle" class="part">Bluetooth LE, gSPI</text>
-      <text x="300" y="624" text-anchor="middle" class="note">power model + HCI broker</text>
+      <text x="300" y="624" text-anchor="middle" class="note">both LE controllers + power</text>
       <path d="M400 597 H450 V580" class="w"/>
       <path d="M440 580 L450 564 L460 580" fill="none" stroke="currentColor" stroke-width="1.5"/>
       <path d="M466 560 C 560 470, 760 470, 868 540" class="w" stroke-dasharray="4 5"/>
@@ -208,8 +208,8 @@ text { font-family: var(--f-mono); font-size: 11px; fill: var(--ink); }
       <rect x="870" y="512" width="64" height="96" rx="10" class="box"/>
       <rect x="878" y="526" width="48" height="66" rx="2" style="fill:var(--paper);stroke:var(--rule)"/>
       <text x="946" y="540" class="ref">Phone app</text>
-      <text x="946" y="556" class="note">on the host, Bumble</text>
-      <text x="946" y="570" class="note">via hci bridge</text>
+      <text x="946" y="556" class="note">host: Bumble on the Mac,</text>
+      <text x="946" y="570" class="note">via ble_central bridge</text>
 
       <!-- USB -->
       <rect x="870" y="630" width="130" height="40" class="box"/>

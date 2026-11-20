@@ -38,7 +38,7 @@
 #define PUMP_RESERVOIR_MU 300000u
 #endif
 #define PUMP_LOW_RESERVOIR_MU 20000u
-/* One step every PUMP_TICK_MS while a job runs: 100 steps/s, 5 mU x 10 = 0.5 U/s. */
+/* One step every PUMP_TICK_MS while a job runs: 100 steps/s, 50 mU x 100 = 5 U/s. */
 #define PUMP_TICK_MS 10u
 /* After the last step, keep sampling this many ticks: the flow sensor's reading follows the
  * plunger with a ~50 ms response time (peripherals.yaml's syringe), so its tail is still volume. */
