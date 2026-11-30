@@ -174,13 +174,13 @@ const POLL_MS = 500, KEEP = 4000;  // samples kept: about half an hour of wall t
 const STATUS = /\[pump\] t=(\d+)s batt=(\d+)\.(\d{3})V (\d+)% left=(\d+)s .*?steps=(\d+) alarms=(\S+) ble=(\S+) .*?build=(\S+)/;
 const OCV = /open circuit ([\d.]+) V/;
 const MARK = { alarm: "--cut", ble: "--ble", dose: "--dose" };
-// Console lines that mark the charts: [pattern, kind, short tag (from the match)].
+// Console lines that mark the charts: [pattern, kind].
 const EVENTS = [
-  [/\[ble\] connected #(\d+)/, "ble", m => `conn #${m[1]}`],
-  [/\[ble\] disconnected/, "ble", () => "disc"],
-  [/\[ble\] excessive connections: refusing #(\d+)/, "ble", m => `refused #${m[1]}`],
-  [/\[pump\] bolus requested: (\d+) mU/, "dose", m => `bolus ${(m[1]/1000).toFixed(2)} U`],
-  [/ALARM|SHUTDOWN/, "alarm", () => ""],
+  [/\[ble\] connected #\d+/, "ble"],
+  [/\[ble\] disconnected/, "ble"],
+  [/\[ble\] excessive connections: refusing #\d+/, "ble"],
+  [/\[pump\] bolus requested: \d+ mU/, "dose"],
+  [/ALARM|SHUTDOWN/, "alarm"],
 ];
 
 let samples = [], events = [], fw = {}, consoleLines = [], lastT = -1;
@@ -228,14 +228,12 @@ function draw(id) {
     g.fillText(t.toFixed(0)+" s", X(t), T+ph+4);
   }
 
-  // event markers: alarms dashed red; Bluetooth links and boluses solid, labelled at the top
-  g.textAlign = "left"; g.textBaseline = "top";
-  for (const [t, , kind, tag] of events) {
+  // event markers: alarms dashed red; Bluetooth links and boluses solid
+  for (const [t, , kind] of events) {
     if (t < t0) continue;
     const x = Math.round(X(t)) + 0.5, col = css(MARK[kind] || "--cut");
     g.strokeStyle = col; g.lineWidth = 1; g.setLineDash(kind === "alarm" ? [3,3] : []);
     g.beginPath(); g.moveTo(x,T); g.lineTo(x,T+ph); g.stroke();
-    if (tag) { g.fillStyle = col; g.fillText(tag, x+3, T+1); }
   }
   g.setLineDash([]); g.fillStyle = css("--muted");
   if (cfg.ref) { g.strokeStyle = css(cfg.ref[1]); g.setLineDash([6,4]); g.beginPath();
@@ -350,10 +348,9 @@ async function main() {
         fw = { t: +f[1], mv: +f[2]*1000 + +f[3], pct: +f[4], left: +f[5], steps: +f[6],
                alarms: f[7], ble: f[8], build: f[9] };
       } else {
-        for (const [re, kind, tag] of EVENTS) {
-          const hit = re.exec(line);
-          if (!hit) continue;
-          events.push([m.guestSeconds ?? lastT, line.replace(/^[*\s]+|[*\s]+$/g, ""), kind, tag(hit)]);
+        for (const [re, kind] of EVENTS) {
+          if (!re.test(line)) continue;
+          events.push([m.guestSeconds ?? lastT, line.replace(/^[*\s]+|[*\s]+$/g, ""), kind]);
           events = events.slice(-60);
           break;
         }
