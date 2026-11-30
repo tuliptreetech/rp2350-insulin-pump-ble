@@ -115,8 +115,7 @@ body.stale main { opacity: .45; filter: grayscale(.7); transition: opacity .3s, 
     <button data-cmd="soc" data-arg="30">30 %</button>
     <button data-cmd="soc" data-arg="7">7 %</button>
     <span class="sep"></span>
-    <button data-cmd="restore">Plug USB in</button>
-    <button data-cmd="outage">Unplug USB</button>
+    <button id="usbtoggle" data-cmd="usb">USB …</button>
     <span class="sep"></span>
     <span>Charge at</span>
     <button data-cmd="ichg" data-arg="64">64 mA</button>
@@ -362,6 +361,13 @@ async function main() {
     }
   });
 
+  // One button plugs USB in or pulls it out, whichever it isn't now. It reads the rail on every
+  // poll, paused or not, so its label is right even before the session runs again.
+  let plugged = null;
+  function usbButton() {
+    $("usbtoggle").textContent = plugged == null ? "USB …" : plugged ? "🔌 Unplug USB" : "🔌 Plug USB in";
+  }
+
   async function poll() {
     const [charge, status, rail, cur, usbRail, vs, chg] = await Promise.all([
       batt.invokeAction("get_charge"), batt.invokeAction("get_status"),
@@ -371,6 +377,8 @@ async function main() {
       charger.getRegister("REG0B_SysStatus").then(r => CHRG_STAT[Number((r >> 3n) & 3n)], () => null),
     ]);
     const kv = Object.fromEntries([...String(charge).matchAll(/(\w+)=([-\d.]+)/g)].map(x => [x[1], +x[2]]));
+    plugged = String(usbRail).includes("(present)");
+    usbButton();
     const t = kv.guest_seconds ?? rail.seconds ?? 0;
     if (t + 1e-9 < lastT) forget();          // time went backwards: the session was reset
     if (t === lastT && samples.length) return; // paused: nothing new
@@ -384,7 +392,7 @@ async function main() {
       // (to empty, not to the 3.45 V cutoff: an upper bound)
       true_left: amps < -1e-7 ? cap / (-amps * 1000) * 3600 : null,
       fw_mv: fw.mv, fw_pct: fw.pct, fw_left: fw.left,
-      usb: String(usbRail).includes("(present)"), vsys: vs.value, chg,
+      usb: plugged, vsys: vs.value, chg,
     });
     if (samples.length > KEEP) samples = samples.slice(-KEEP);
   }
@@ -432,8 +440,10 @@ async function main() {
     go: () => m.go(),
     pause: () => m.pause(),
     soc: pct => batt.invokeAction("set_soc", Number(pct).toFixed(1)),
-    outage: () => usb.invokeAction("outage"),
-    restore: () => usb.invokeAction("restore"),
+    usb: async () => {
+      await usb.invokeAction(plugged ? "outage" : "restore");
+      plugged = !plugged; usbButton();
+    },
     ichg: ma => charger.invokeAction("set_ichg", String(parseInt(ma, 10))),
   };
   async function send(cmd, arg) {
