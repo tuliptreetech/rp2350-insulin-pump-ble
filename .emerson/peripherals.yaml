@@ -139,20 +139,18 @@
     native: usb_power
     present: false
 
-# Analog wiring. A `signals:` list replaces the board's default bindings, so
-# it restates them (the first six, as `emerson ctl connections` shows them
-# with no list) before adding the battery and USB.
+# Analog wiring between the parts in this file. The board's own wiring
+# (3V3 -> supply monitor, VBUS -> CYW43439 and through D1 onto VSYS,
+# VSYS -> the ADC's VSYS/3 sense) is made by the model and must not be
+# restated here; `emerson ctl connections` shows the full set.
 signals:
-  # Board defaults.
-  - {source: /board/3v3,     source_signal: rail,         input: /MEM/powman/supply_monitor, input_signal: vin}
-  - {source: /board/vbus,    source_signal: rail,         input: /board/cyw43439,            input_signal: vbus}
-  - {source: /board/vsys,    source_signal: rail,         input: /MEM/adc/vsys_sense,        input_signal: vin}
+  # The syringe drives the pressure sensor and the flow sensor.
   - {source: /world/syringe, source_signal: displacement, input: /MEM/adc/abp_pressure,      input_signal: displacement}
   - {source: /world/syringe, source_signal: flow,         input: /MEM/adc/abp_pressure,      input_signal: flow}
   - {source: /world/syringe, source_signal: flow,         input: /MEM/i2c0/slf3x,            input_signal: flow}
-  # Power: USB -> VBUS -> (D1) -> VSYS, and the cell straight onto VSYS.
+  # Power: USB onto VBUS (the board carries it on to VSYS), and the cell
+  # straight onto VSYS.
   - {source: /world/usb,     source_signal: rail,         input: /board/vbus,                input_signal: vin}
-  - {source: /board/vbus,    source_signal: rail,         input: /board/vsys,                input_signal: vbus}
   - {source: /world/battery, source_signal: rail,         input: /board/vsys,                input_signal: vbat}
   # The charger: USB in on VBUS, the cell on BAT.
   - {source: /world/usb,     source_signal: rail,         input: /MEM/i2c0/bq25890,          input_signal: vbus}
