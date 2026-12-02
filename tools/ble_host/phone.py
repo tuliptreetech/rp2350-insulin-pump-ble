@@ -25,7 +25,8 @@ service, read status, and subscribe to history, which starts a sync. Then:
     seconds connected, or after --crash-after seconds if that comes first;
   - a staying launch (the app left open on screen) syncs and acknowledges,
     then subscribes to status, which the pump pushes at every battery sample
-    (5 s of pump time). It reads status every --poll seconds, optionally sets
+    (5 s of pump time), and prints a `[phone] status push:` line whenever the
+    pump's alarms change. It reads status every --poll seconds, optionally sets
     the basal rate (--basal U/h) and requests one bolus (--bolus U), and
     disconnects --for seconds after connecting. A bolus really runs the pump's
     stepper: it uses reservoir, logs history and draws motor current;
@@ -204,8 +205,17 @@ async def stay(client, step, args, t_conn, result):
     def on_status(st):
         result["notifications"] = result.get("notifications", 0) + 1
         result["status"] = st
+        # What the app would show the user: say so whenever the pump's alarms change.
+        changes = result["alarm_changes"]
+        if not changes or changes[-1]["alarms"] != st["alarms"]:
+            t = round(time.monotonic() - t_conn, 2)
+            changes.append({"t": t, "alarms": st["alarms"], "battery_pct": st["battery_pct"],
+                            "seconds_left": st["seconds_left"]})
+            print(f"[phone] status push: alarms={','.join(st['alarms']) or 'none'} "
+                  f"batt {st['battery_mv']} mV {st['battery_pct']}% left={st['seconds_left']}s", flush=True)
 
     result["notifications"] = 0
+    result["alarm_changes"] = []
     result["polls"] = 0
     await step(client.subscribe_status(on_status))
     if args.basal is not None:

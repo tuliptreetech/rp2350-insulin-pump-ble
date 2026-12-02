@@ -411,7 +411,7 @@ Bluetooth suite runs on the host, where Bumble is:
 ```sh
 test/run_tests.sh               # firmware: both builds, 4 sessions in parallel
 test/run_tests.sh -k cutoff     # anything after goes to pytest
-test/ble/run_tests.sh           # Bluetooth: about 3 minutes, 4 workers
+test/ble/run_tests.sh           # Bluetooth: about 5 minutes, 4 workers
 ```
 
 Each test in either suite gets fresh sessions of its own and stops only the
@@ -436,7 +436,12 @@ image into flash before the core starts, so `files.yaml` doesn't need editing.
 `tools/ble_scenario.sh` for each test:
 - a session, optionally with the cell part-charged (`tools/session.py start --soc`)
 - the HCI bridge with the firmware's console
-- the scripted phone
+- the scripted phone, run to completion or in the background while the test acts
+
+A test can also move the battery, USB and charger mid-run with
+`Scenario.action`, which runs `emerson ctl --session <token> action ...` on
+the test's own session (`set_soc`, `plug_usb` and `unplug_usb` wrap the
+common ones).
 
 It keeps `bridge.log`, `phone.log` and `phone.jsonl` under the test's
 `tmp_path`, and a failing assertion names that directory. Each pytest-xdist
@@ -453,6 +458,21 @@ cutoff.
 | `test_well_behaved_app` | both | Three syncs, no alarms, no refusals. Vulnerable resends the whole log at a ≤30 ms interval with no latency. Hardened sends only unacknowledged records, then moves to 200 ms with latency 4. |
 | `..._drains_the_vulnerable_pump_sooner_than_it_warns` | vulnerable | The recall. A crash loop from 60 % charge, each launch connected 2 s past its sync (`--hold 2`): every relaunch is accepted and sent the whole log. The pump shuts down, and its claim at `LOW_BATTERY` is at least 1.3× the time it actually had. |
 | `..._is_throttled_and_the_hardened_warning_holds` | hardened | The same loop gets refused, raises `EXCESSIVE_CONNECTIONS`, and the pump pauses advertising. Its claim at `LOW_BATTERY` is within 20 % of the truth. |
+
+[test/ble/test_battery_edges.py](test/ble/test_battery_edges.py) keeps a phone
+connected with status notifications on (`phone.py stay`, which prints a
+`[phone] status push:` line whenever the alarms change) while the test moves
+the battery. Both tests run against both builds:
+
+| Test | Checks |
+| --- | --- |
+| `test_the_app_is_warned_then_loses_the_pump_at_cutoff` | At 30 % the phone gets `LOW_BATTERY` in a status push. At 6 % the cell drains through the cutoff: the pump shuts down, drops the link and stops advertising, so a fresh scan finds nothing. The phone never gets a push with `BATTERY_CUTOFF`. |
+| `test_plugging_in_usb_clears_the_warning` | At 30 % the phone gets `LOW_BATTERY`. Plugging USB in clears it on the console and in the next push, with the phone still connected. |
+
+The cutoff test starts at 6 %, just above the cutoff, not below it. At 3 % the
+vulnerable build's fast connection interval empties the 0.15 mAh cell between
+two battery samples, and the board browns out before the firmware reads a
+voltage under the cutoff.
 
 For reference, the measured ratios of claim to truth, over four runs each:
 - vulnerable, this crash loop: 1.66–1.69× (claimed 108–110 s, ran 65 s)
