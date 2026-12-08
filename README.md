@@ -458,6 +458,7 @@ cutoff.
 | `test_well_behaved_app` | both | Three syncs, no alarms, no refusals. Vulnerable resends the whole log at a ≤30 ms interval with no latency. Hardened sends only unacknowledged records, then moves to 200 ms with latency 4. |
 | `..._drains_the_vulnerable_pump_sooner_than_it_warns` | vulnerable | The recall. A crash loop from 60 % charge, each launch connected 2 s past its sync (`--hold 2`): every relaunch is accepted and sent the whole log. The pump shuts down, and its claim at `LOW_BATTERY` is at least 1.3× the time it actually had. |
 | `..._is_throttled_and_the_hardened_warning_holds` | hardened | The same loop gets refused, raises `EXCESSIVE_CONNECTIONS`, and the pump pauses advertising. Its claim at `LOW_BATTERY` is within 20 % of the truth. |
+| `test_low_battery_warning_is_honest_during_a_crash_loop` | `$PUMP_FIRMWARE` | The requirement alone, against the build that variable names: under the same loop, the claim at `LOW_BATTERY` is no more than 20 % over the truth. It fails on vulnerable and passes on hardened. Skipped when `PUMP_FIRMWARE` is unset. Run it with `PUMP_FIRMWARE=vulnerable test/ble/run_tests.sh -k honest`. |
 
 [test/ble/test_battery_edges.py](test/ble/test_battery_edges.py) keeps a phone
 connected with status notifications on (`phone.py stay`, which prints a

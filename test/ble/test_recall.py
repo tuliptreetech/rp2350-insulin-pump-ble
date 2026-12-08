@@ -15,6 +15,7 @@ under this file's crash loop (from 60 %); the hardened build's, under the same
 loop, about 0.9-0.95x.
 """
 
+import os
 import re
 
 import pytest
@@ -157,3 +158,25 @@ def test_crash_loop_is_throttled_and_the_hardened_warning_holds(scenario):
     claimed, actual = warning_vs_truth(sc)
     assert claimed == pytest.approx(actual, rel=HONEST_WITHIN), (
         f"warned {claimed} s left, ran {actual} s; {describe(sc)}")
+
+
+def test_low_battery_warning_is_honest_during_a_crash_loop(scenario):
+    """The requirement the recall broke, against whichever build PUMP_FIRMWARE
+    names: with an app crash-looping, the time left the pump claims when it
+    raises LOW_BATTERY is no more than 20 % over the time it actually runs.
+    Fails on the vulnerable build, passes on the hardened one. Skipped unless
+    PUMP_FIRMWARE is set, so the suite stays green:
+
+        PUMP_FIRMWARE=vulnerable test/ble/run_tests.sh -k honest   # fails
+        PUMP_FIRMWARE=hardened   test/ble/run_tests.sh -k honest   # passes
+    """
+    build = os.environ.get("PUMP_FIRMWARE")
+    if not build:
+        pytest.skip("set PUMP_FIRMWARE=vulnerable or hardened")
+    sc = scenario(build, soc=CRASH_LOOP_SOC)
+    sc.run_phone(*CRASH_LOOP, stop_when=lambda sc: sc.shut_down())
+
+    claimed, actual = warning_vs_truth(sc)
+    assert claimed <= (1 + HONEST_WITHIN) * actual, (
+        f"the pump warned {claimed} s of battery left, then ran {actual} s to its cutoff; "
+        f"{describe(sc)}")
