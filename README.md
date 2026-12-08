@@ -310,13 +310,19 @@ bytes per second), one row per connection (interval, MTU, history records sent,
 and which side hung up), and a filterable packet log. Click a connection to see
 only its packets.
 
+`tools/ble_scenario.sh` always serves it, on the first free localhost port
+from 8078, and prints `traffic view on http://localhost:<port>`, in relay runs
+too. `PUMP_BLE_VIEW=<port>` picks the port. It also makes the scenario wait for
+Enter after the phone is done, so the page stays up. `PUMP_BLE_VIEW=off` runs
+without the page.
+
 ```sh
-PUMP_BLE_VIEW=8078 tools/ble_scenario.sh vulnerable crash-loop --relaunch 3   # then open http://localhost:8078
+tools/ble_scenario.sh vulnerable crash-loop --relaunch 3                       # then open the address it prints
+PUMP_BLE_VIEW=8078 tools/ble_scenario.sh vulnerable crash-loop --relaunch 3    # on 8078, kept up at the end
 emerson run -p 9000 -p 8078 tools/hci_bridge.py --console --view 8078          # by hand
 ```
 
-With `PUMP_BLE_VIEW` set, the scenario waits for Enter after the phone is done,
-so the page stays up. Apart from the radio's state, the view only sees what
+Apart from the radio's state, the view only sees what
 crosses the bridge, so its times are the bridge's wall clock (close to pump
 time), and the current the radio draws is in the battery view.
 

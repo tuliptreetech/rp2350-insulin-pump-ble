@@ -23,9 +23,10 @@
 # $PUMP_HCI_PORT (default 9000) on. Concurrent runs started at the same moment
 # can pick the same port, so stagger them or set PUMP_HCI_PORT for each.
 #
-# PUMP_BLE_VIEW=8078 also serves the bridge's live traffic page
-# (tools/ble_view.py) on http://localhost:8078, and when the phone is done waits
-# for Enter before stopping, so the page can still be looked at.
+# The bridge also serves its live traffic page (tools/ble_view.py) on the first
+# free localhost port from 8078, and prints the address. PUMP_BLE_VIEW=8090 picks
+# the port (it must be free) and also waits for Enter when the phone is done, so
+# the page can still be looked at; PUMP_BLE_VIEW=off runs without the page.
 #
 # PUMP_VIEW=1 prints the address of the delivery view (.emerson/views/pump.html,
 # which Franklin serves) on the new session and waits for Enter before the phone
@@ -74,15 +75,33 @@ if ! emerson ctl project >/dev/null 2>&1; then
     exit 1
 fi
 
-VIEW="${PUMP_BLE_VIEW:-}"
+# The traffic view is always served, on the first free port from 8078, unless
+# PUMP_BLE_VIEW names one (which must be free) or is "off".
+VIEW_ASKED="${PUMP_BLE_VIEW:-}"
+VIEW=""
 view_args=()
-if [ -n "$VIEW" ]; then
-    if ! port_free "$VIEW"; then
+case "$VIEW_ASKED" in
+off | 0) VIEW_ASKED="" ;;
+"")
+    VIEW=8078
+    for _ in $(seq 20); do
+        [ "$VIEW" != "$PORT" ] && port_free "$VIEW" && break
+        VIEW=$((VIEW + 1))
+    done
+    if [ "$VIEW" = "$PORT" ] || ! port_free "$VIEW"; then
+        echo "No free localhost port from 8078 on for the traffic view; running without it." >&2
+        VIEW=""
+    fi
+    ;;
+*)
+    VIEW="$VIEW_ASKED"
+    if [ "$VIEW" = "$PORT" ] || ! port_free "$VIEW"; then
         echo "Port $VIEW (PUMP_BLE_VIEW) is in use." >&2
         exit 1
     fi
-    view_args=(-p "$VIEW")
-fi
+    ;;
+esac
+[ -n "$VIEW" ] && view_args=(-p "$VIEW")
 
 PVIEW="${PUMP_VIEW:-}"
 
@@ -145,7 +164,7 @@ tools/ble_host/run.sh phone "$@" --bridge "tcp-client:127.0.0.1:$PORT" --jsonl "
 status=${PIPESTATUS[0]}
 set -e
 sleep 2   # the firmware's last lines
-if [ -n "$VIEW$PVIEW" ] && [ -t 0 ]; then
+if [ -n "$VIEW_ASKED$PVIEW" ] && [ -t 0 ]; then
     read -r -p "the phone is done; press Enter to stop the session and the views... " _ || true
 fi
 exit "$status"
