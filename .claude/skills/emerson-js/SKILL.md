@@ -85,8 +85,9 @@ main();   // no top-level `return` in a module: wrap the body in a function
   arrived. It takes the session from the page's URL; `?project=…&session=…`
   overrides that.
 - **`Session`**:
-  - Run control: `go()`, `pause()`, `reset()`, `step(n)` and `stepBack(n)` in
-    ticks (they return at once), `goToCounter(n)`.
+  - Run control: `go()`, `pause()`, `rewind()` (back to the session's start,
+    same build), `step(n)` and `stepBack(n)` in ticks (they return at once),
+    `goToTickCount(n)`.
   - Heartbeat: `state` (`"Running"`, `"Paused"`, `"Idle"`, `"BreakpointHit"`),
     `isRunning()` (true for Running and Idle), `tickCount` (a bigint),
     `guestSeconds`, `guestTime()` (asks now), and `onState(fn)`, which calls
@@ -98,6 +99,8 @@ main();   // no top-level `return` in a module: wrap the body in a function
     returns a stop function), `sendToBroker(name, data)`.
   - Polling: `every(ms, task)`. A task that throws is only logged to the
     console, so catch errors yourself if the page should show them.
+  - Batches: `batch(build)`, several calls in one request, all at one tick
+    (see Patterns).
   - Escape hatches: `command()`, `commandString("signals /world/battery")`.
 - **`Device`**: `invokeAction(name, args = "")` returns the text the action
   printed. Also `listActions()`, `signalDescriptors()`, `readSignal(name)`
@@ -106,14 +109,19 @@ main();   // no top-level `return` in a module: wrap the body in a function
 
 ## Patterns
 
-- **Read everything in one `Promise.all`** per poll. A part that may not be
-  fitted gets its own fallback, so a missing part doesn't fail the whole poll:
+- **Read everything in one `batch`** per poll. It is one round trip, and every
+  value is from the same tick. Wrap a read of a part that may not be fitted in
+  `b.optional(...)`, which gives `undefined` instead of failing the batch:
   ```js
-  const [charge, rail, chg] = await Promise.all([
-    batt.invokeAction("get_charge"), batt.readSignal("rail"),
-    charger.getRegister("REG0B_SysStatus").then(r => Number((r >> 3n) & 3n), () => null),
-  ]);
+  const { values, seconds } = await m.batch(b => ({
+    charge: b.device("/world/battery").invokeAction("get_charge"),
+    rail: b.device("/world/battery").readSignal("rail"),
+    status: b.optional(b.device("/MEM/i2c0/bq25890").getRegister("REG0B_SysStatus")),
+  }));
+  const chg = values.status === undefined ? null : Number((values.status >> 3n) & 3n);
   ```
+  If any other call fails, the batch rejects, though the rest still ran. A
+  call that moves the machine to another tick, such as a rewind, ends it.
 - **Actions answer in text.** Parse `key=value` output with
   `Object.fromEntries([...txt.matchAll(/(\w+)=([-\d.]+)/g)].map(x => [x[1], +x[2]]))`.
   Run `emerson ctl action <path> <name>` first to see the exact format.
@@ -140,13 +148,13 @@ main();   // no top-level `return` in a module: wrap the body in a function
   ```
   Those lines have no guest time, so don't put them on a chart.
 - **Stamp console lines in the poll, not as they arrive.** Queue them from
-  `subscribeBroker`, and in the poll check for a reset first, then process them
-  at that poll's guest time. That way a line that arrives just after a reset
+  `subscribeBroker`, and in the poll check for a rewind first, then process them
+  at that poll's guest time. That way a line that arrives just after a rewind
   isn't credited to the boot before it.
 - **Plot guest seconds**, not ticks: `reading.seconds`, `m.guestSeconds`, or a
   `guest_seconds=` field an action prints. If time hasn't moved since the last
   poll (the session is paused), don't push a duplicate sample.
-- **Clear your history on a reset.** You can tell one happened when guest time
+- **Clear your history on a rewind or restart.** You can tell one happened when guest time
   goes backwards between polls, or `tickCount` drops in `onState`.
 - **Say when the data stops.** A frozen page that looks live misleads. Track
   failures inside the `every` task, and check a hung read from a separate

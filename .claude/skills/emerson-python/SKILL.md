@@ -7,7 +7,7 @@ description: Script the Emerson emulator directly via its Python bindings (the `
 
 The `emerson` package is a binding to the same engine `emerson ctl` drives,
 and it exposes more than `ctl` does: reverse stepping, broker subscriptions,
-snapshot bytes, `run_command_string`. Use it for control flow (poll until X,
+machine state as bytes, `run_command_string`. Use it for control flow (poll until X,
 branch on state) or for many operations in one process. For one-off
 inspection, `emerson ctl` is simpler (see the [emerson-init skill](../emerson-init/SKILL.md)).
 
@@ -41,7 +41,7 @@ with emerson.attach_session() as machine:   # the session `emerson start` record
     machine.pause()                         # step() from paused
     machine.step(8000)
     machine.wait()                          # step() returns early, so always wait()
-    print(cpu.get_register("pc").value, machine.tick_count)
+    print(cpu.get_register("pc").value, machine.get_tick_count())
     machine.go()
 ```
 
@@ -55,30 +55,37 @@ with emerson.attach_session() as machine:   # the session `emerson start` record
   missing). With no session given it takes the project's *first* running
   session, so pass `session=` when several are running.
 - **`EmulatorController(host).connect()`** → **`Connection`** (a context
-  manager): `run_project(name)` → token, `stop_project(token)`,
-  `get_instance_list()` → `[(token, project)]`, `attach(token)` → `Machine`.
+  manager): `start_session(project)` → token, `stop_session(token)`,
+  `restart_session(token)` (your latest build, same token),
+  `list_sessions()` → `[(token, project)]`, `attach(token)` → `Machine`.
   One `attach` per `Connection` at a time.
 - **`Machine`**:
-  - Execution: `go()`, `pause()`, `reset()`, `step(n)` in **ticks** (not
-    instructions), `wait()`, `go_to_counter(n)`, `step_back(n)` (needs
-    `enable_checkpointing()`), `state` (`'Paused'`, `'Running'`; capitalized,
-    unlike `emerson ctl state`), `tick_count`. A new session starts paused
-    at tick 0.
+  - Execution: `go()`, `pause()`, `rewind()` (back to the session's start,
+    same build), `step(n)` in **ticks** (not instructions), `wait()`,
+    `go_to_tick_count(n)`, `step_back(n)` (needs `enable_checkpointing()`),
+    `state` (`'Paused'`, `'Running'`; capitalized, unlike
+    `emerson ctl state`), `get_tick_count()`, `guest_seconds()`. A new
+    session starts paused at tick 0.
   - Brokers: `subscribe_broker(name)` → `.read(timeout=)` / `.close()`
     (only bytes sent after subscribing), `send_to_broker`,
     `get_broker_history`, `list_brokers`.
   - Devices: `get_device(path)`, `get_device_tree_paths()`.
-  - Snapshots: `save_snapshot_to_data_store`, `load_snapshot_from_data_store`,
-    `get_current_snapshot`, `load_snapshot_from_bytes`.
+  - Snapshots: `save_snapshot(name, replace=False)`, `load_snapshot(name)`
+    (leaves it paused), `find_snapshot(name)`, `snapshots()`,
+    `delete_snapshot(name)`. In memory, for this same session:
+    `get_machine_state()` → bytes, `load_machine_state(bytes)`.
   - Also `run_command_string(cmd, path=None)` and `log(msg)`.
 - **`Device`**:
   - Registers and memory: `get_register(name).value`,
     `get_common_registers()`, `get_memory(addr, size)`, `set_memory(addr, data)`.
   - Device verbs: `invoke_action(verb, args="")`, `list_actions()`.
-  - Debugpoints: `break_on_address`, `watch_*` and `stop_on_*`, with
-    `enable_`/`disable_`/`delete_`/`get_` variants. Setting one returns a
-    `Debugpoint` (`id` only); `get_breakpoint(id)` and its siblings return a
-    `DebugpointInfo` (`hit_count`, `enabled`, `kind`, `target`).
+  - Debugpoints: `set_breakpoint(address, size=1, *, entry=False, stop=True)`
+    and `set_watchpoint(target, access, size=1, *, stop=True)`, where `target`
+    is an address or a register name and `access` is e.g. `"write"`. Both halt
+    the machine unless `stop=False`, and return a `Debugpoint` (`id`, `kind`).
+    `get_debugpoint(id)` returns a `DebugpointInfo` (`hit_count`, `enabled`,
+    `kind`, `target`); also `get_debugpoints()` and
+    `enable_`/`disable_`/`delete_debugpoint(id)`.
   - Signals: `get_signal_descriptors()` → `[(name, unit, role)]`,
     `read_signal(name)` → `(value, unit, tick)`.
   - Also `get_disassembly` and the exception-halting controls.
@@ -87,16 +94,17 @@ with emerson.attach_session() as machine:   # the session `emerson start` record
 
 - **`step(n)` returns before the step finishes.** Call `wait()` before any
   read, or two reads land at different emulated times. Small steps hide this.
-- **Stop sessions you create, in `finally`** (`conn.stop_project(token)`). A
+- **Stop sessions you create, in `finally`** (`conn.stop_session(token)`). A
   leaked session can stall a new one on the same project: it looks like it's
   running, but `pc` doesn't move. To clean up leaks, stop them once before a
   run. Never do it per test, and never stop sessions you didn't create.
 - **For parallel tests, use one `Connection` and one session per test**
   (pytest-xdist workers satisfy this). Sessions of the same project run truly
   in parallel.
-- **To read output as it arrives, use `subscribe_broker`.** `read_from_broker`
-  can return `b""` for data that has already been written;
-  `get_broker_history` is the reliable way to read what was written earlier.
+- **To read output as it arrives, use `subscribe_broker`;** to read what was
+  written earlier, use `get_broker_history`. The server refuses
+  `receive_from_broker`.
+- **A retired name raises `AttributeError` naming its replacement.**
 - **`await_serial_event()`/`await_debugger_event()` need a running asyncio
   loop.** From a plain script, poll `subscribe_broker`/`state` instead.
 - **A served port must bind `$EMERSON_BIND_HOST`** (`0.0.0.0` under

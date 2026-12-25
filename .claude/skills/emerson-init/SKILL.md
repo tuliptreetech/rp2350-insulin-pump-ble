@@ -46,7 +46,7 @@ Task given with the command: $ARGUMENTS
    the report and wait.
 
 During orientation, don't run `load`, `start`, `stop`, `shutdown`,
-`ctl go/pause/step/reset`, `ctl snap load`, writes, or broker sends. Each of
+`ctl go/pause/step/rewind/restart`, `ctl snap load`, writes, or broker sends. Each of
 these changes a machine that the user may be watching or driving in Franklin.
 
 ## Working alongside the user
@@ -54,7 +54,7 @@ these changes a machine that the user may be watching or driving in Franklin.
 - **The recorded session may be in use.** The user may be driving it in
   Franklin or another terminal. For experiments and tests, start your own
   session with `emerson start --new` and target it with `--session TOKEN`
-  (or `EMERSON_SESSION`). Don't `go`, `pause`, `step`, `reset`, load a
+  (or `EMERSON_SESSION`). Don't `go`, `pause`, `step`, `rewind`, `restart`, load a
   snapshot into, or stop someone else's session without asking. Note that
   `start --new` records the new session, so tell the user which token is
   now recorded, or re-record theirs.
@@ -62,7 +62,8 @@ these changes a machine that the user may be watching or driving in Franklin.
   or protocol requests over a broker. Check `emerson ctl state` first.
 - **Ask before anything destructive to state**: `load --reload` and
   `shutdown` end every session in the container; `stop --all` ends them all;
-  `snapshots rm` deletes saved snapshots.
+  `ctl snap delete` deletes a snapshot, `ctl snap save` replaces one of the
+  same name, and `storage rm` deletes a project's storage volume.
 - Project-specific rules (which session is for what, how long boot takes,
   which snapshots exist) belong in the project's `CLAUDE.md`. Follow them
   over the general advice here.
@@ -91,6 +92,7 @@ Four things, each outliving the one inside it:
      `emerson image` when there is none, or by `emerson files pull`.
    - `peripherals.yaml`: the off-chip hardware (optional; see below).
    - `views/`: Franklin views (see emerson-js).
+   - `snapshots/`: saved snapshots, one `.tar` each. Not committed.
    - `local`: this machine's state, such as the recorded session. Not
      committed.
 3. **The container**: the project's image with the whole project root
@@ -107,9 +109,10 @@ Restarting a session takes about a second, and restarting the container takes
 several. So the edit-build-run loop is a rebuild, then `emerson start`, then
 `emerson ctl go` (a new session starts `paused` at tick 0).
 
-Saved snapshots live in a per-project Docker volume that outlives the
-container and image updates, but not Docker's own "purge data" or
-`docker volume prune -a`.
+Saved snapshots are `.tar` files in the project's `.emerson/snapshots/`. A
+per-project Docker volume (`emerson storage`) holds saved Console layouts and
+snapshots from older versions. It outlives the container and image updates,
+but not Docker's own "purge data" or `docker volume prune -a`.
 
 ## Commands
 
@@ -134,9 +137,9 @@ emerson run [-p PORT] [--session T] <script.py> [args]   # Python script against
 emerson exec [cmd [args]]            # command inside the container (bash if none)
 emerson cli | emerson serial [chan]  # interactive REPL / serial console; need a TTY, so not for agents
 
-emerson snapshots [list]             # snapshot volumes: size, project, in use or orphaned
-emerson snapshots rm [volume]        # delete a snapshot volume and every snapshot in it (asks; refuses while in use)
-emerson snapshots prune              # delete volumes of projects whose root is gone (asks)
+emerson storage [list] [--all]       # storage volumes (layouts, older snapshots): size, project, in use or orphaned
+emerson storage rm [volume]          # delete a storage volume and everything in it (asks; refuses while in use)
+emerson storage prune                # delete volumes of projects whose root is gone (asks)
 
 emerson peripherals pull [path] [--force] [--catalog-only]
 emerson peripherals clear            # single-firmware images only
@@ -144,7 +147,7 @@ emerson install                      # one-time: PATH and license only; images a
 emerson update                       # the host script only
 emerson license set|show
 emerson skills pull [--latest|--tag TAG]   # skills matching this install's version, into ./.claude/skills (overwrites)
-emerson cleanup                      # unused script downloads, images, orphaned snapshot volumes; asks before removing
+emerson cleanup                      # unused script downloads, images, orphaned storage volumes; asks before removing
 ```
 
 ### Setting up loading (`.emerson/files.yaml`)
@@ -208,9 +211,13 @@ up, and a session for everything except `project`, `peripherals` and
 `emerson ctl <cmd> --help` covers one command.
 
 ```
-go [counter] | pause | step [n] | reset    # step blocks until done, then pauses; n advances `ticks` by exactly n
+go [counter] | pause | step [n]            # step blocks until done, then pauses; n advances `ticks` by exactly n
+go-to <path> <addr> | step-back [n]        # run until the CPU is about to run addr / step back (needs checkpointing)
+rewind | restart                           # back to the session's start, same build / start over on your latest build, same token
+firmware                                   # which build the session runs, against the files on disk
 state                                      # lowercase: running | paused (also idle and halted-on-error states)
-ticks                                      # tick counter (hex)
+ticks | time                               # tick counter (hex) / guest seconds
+errors | ignore-error                      # why it halted on an error / run on past it
 ls [path] | find [path] | dump             # device tree (absolute paths, e.g. /MEM/i2c0)
 connections                                # pin wiring and analog signal bindings (declared, not proof the model drives it)
 signal <path> [name]                       # list a device's analog signal sources/inputs, or read one now (with unit)
@@ -218,18 +225,19 @@ r <path> [reg [val]] | registers <path>    # named registers: prefer over read-m
 pc <path> | ic <path> | u <path> | ui <path> | details <path>
 read-mem <path> <addr> <len> [-w N] [-o FILE]
 write-mem <path> <addr> (<hex>|--file F|--string S)   # memory devices only
-db <path> <addr> [count] | write <path> <addr|reg+off> <hex>   # quick hex dump / poke; write takes e.g. r1+4
-bp <path> [addr] | bpd | enable | disable  # breakpoint: CPU only, halts before the instruction
-wp <path> [read|write <reg|addr>] | wpd    # watchpoint: counts hits, never halts
-sp <path> [read|write <reg|addr>|fetch <addr>] | spd   # stoppoint: halts after the access
-debugpoints [path]                         # every bp/wp/sp in the tree
-actions <path> | action <path> <verb> [args]   # device-specific verbs (fault injection, stimuli)
+bp <path> [<addr|function> [size]] [--no-stop]   # breakpoint: CPU only, halts before the instruction
+wp <path> [read|write|access <reg|addr> [size]] [--no-stop]   # watchpoint: halts after the access
+                                           # --no-stop: only count the hits
+delete <id> | enable <id> | disable <id>   # bp and wp share one id counter
+debugpoints [path]                         # every bp/wp in the tree, with hit counts
+action <path> [<verb> [args]]              # list a device's verbs, or run one (fault injection, stimuli)
 broker | broker <name> [--limit N] | broker <name> <data>   # serial/data channels
-broker --hex <name> <hex>                  # raw bytes; --hex goes before the name
-logs [-f] [--level warn]
-snap | snap save [name] | snap load <name>     # load takes the name without .snap
+broker <name> --hex <hex>                  # raw bytes
+log [-f] [--level warn]
+snap | snap save [name] | snap load|delete <name>   # save replaces a snapshot of that name; load leaves it paused
+snap download <name> [path] | snap upload <file>
 checkpoint [enable|disable]                     # needed for reverse stepping
-os ps|set <pid>|unset|maps|modules|regs|scan   # only on projects with an os_handler; errors otherwise
+os processes|set <pid>|unset|maps|modules|registers|scan   # only on projects with an os_handler; errors otherwise
 files | check                              # resolved files table (as `load` prints) / processor-details check
 project | peripherals [--bus B]
 ```
@@ -313,9 +321,17 @@ are usually the board's wiring documentation.
 
    Parts on no bus go under the groups the image's file documents, such as
    `/board` (board electronics) and `/world` (physics models, e.g. a
-   `syringe` with `driver:` and `ul_per_microstep:`). The file must stay one
-   top-level mapping: delete the placeholder `{}` line when adding the first
-   real entry.
+   `syringe` with `ul_per_microstep:`). The file must stay one top-level
+   mapping: delete the placeholder `{}` line when adding the first real entry.
+
+   What one part feeds another goes in the top-level `signals:` list. For
+   example, a stepper driver turns a syringe through its `shaft` (the old
+   `driver:` key is refused):
+
+   ```yaml
+   signals:
+     - {source: /board/stepper, source_signal: shaft, input: /world/syringe, input_signal: drive}
+   ```
 
    **The catalog lists kinds, not their options or `pins:` names.** Get those
    from the commented examples in the pulled file, an existing entry, or the
@@ -336,9 +352,9 @@ are usually the board's wiring documentation.
      appear under their *kind*, not their `name:`. spi and pin-wired parts
      use the name, and pin-wired parts sit under `/board`, not the
      controller.
-   - `emerson ctl connections`: each pin you wired shows up.
+   - `emerson ctl connections`: each pin and signal you wired shows up.
    - The options took effect, not just that the device exists. Where
-     `emerson ctl actions <device>` lists a status verb, read it; where the
+     `emerson ctl action <device>` lists a status verb, read it; where the
      device has signals, read them with `emerson ctl signal <device>`.
      Otherwise check the effect downstream, such as the voltage the part
      drives into the next device.
@@ -355,19 +371,15 @@ the single description of the hardware.
   `paused`, so reads after it are consistent. (The Python `Machine.step()`
   still returns early and needs `wait()`.) After `go`, wait for a breakpoint
   with `until [ "$(emerson ctl state)" = paused ]; do sleep 1; done`.
-- **wp/sp hits count only accesses by the emulated CPU or bus.** A host-side
-  `ctl r`/`write-mem` doesn't trigger them, so you can't test a stoppoint
-  that way.
-- **`sp` can overshoot**: `hit=` may already be a few past 1 when the
-  machine halts.
-- **wp/sp on a peripheral path can be created but not deleted or disabled**
-  (`this device does not have debug points`); only a new session clears them.
-  CPU-path ones delete normally.
+- **Watchpoints halt the machine.** Add `--no-stop` to only count accesses.
+- **Watchpoint hits count only accesses by the emulated CPU or bus.** A
+  host-side `ctl r`/`write-mem` doesn't trigger them, so you can't test a
+  watchpoint that way.
 - **Host register writes are not a reliable way to drive a peripheral.** Some
   registers refuse them (`write_stateless has not been implemented`). To
-  inject a fault or stimulus, use the device's own `actions`.
+  inject a fault or stimulus, use the device's own verbs (`ctl action`).
 - An unknown top-level `ctl` verb is an error; device verbs always need
-  `ctl action <path> <verb>`.
+  `ctl action <path> <verb>`. A retired verb's error names its replacement.
 - `emerson shutdown` run **outside** a project stops every project's
   emulator on the machine.
 
