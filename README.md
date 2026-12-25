@@ -2,7 +2,7 @@
 
 Firmware for a syringe-driver insulin pump on a Raspberry Pi Pico 2 W
 (RP2350 + CYW43439), with a Bluetooth LE service a phone app talks to. It runs
-in the [Emerson](.claude/skills/emerson) SoC emulator against models of the
+in the [Emerson](.claude/skills/emerson-init) SoC emulator against models of the
 pump's parts and its battery, so its behaviour can be tested without a bench.
 
 The firmware exists to model one failure: FDA Class I recall

@@ -67,7 +67,11 @@ def before_shutdown(sc, launches):
     # Which side ended it is the pump's to say: its last connection was
     # accepted (the shutdown dropped it) or refused (a refusal, kept).
     events = [l for l in sc.lines() if "[ble] connected #" in l or "[ble] excessive connections: refusing" in l]
-    if events and "[ble] connected #" in events[-1]:
+    # The phone may have been stopped before it recorded that last connection (a
+    # shutdown mid-sync leaves it waiting out the supervision timeout); then its
+    # last recorded launch is an earlier one, to keep.
+    recorded = sum("connected_s" in l for l in launches)
+    if events and "[ble] connected #" in events[-1] and recorded == len(events):
         return launches[:-1]
     return launches
 

@@ -6,12 +6,15 @@ description: Build an Emerson view, a single HTML page in a project's `.emerson/
 # Emerson JS views
 
 A view is **one self-contained HTML file** in `<project root>/.emerson/views/`.
-Franklin (`http://localhost:10314`) lists it under the open session's views and
+Franklin (`http://localhost:{port}`) lists it under the open session's views and
 serves it at
 
 ```
-http://localhost:10314/views/{project}/{token}/workspace/{file}.html
+http://localhost:{port}/views/{project}/{token}/workspace/{file}.html
 ```
+
+`{port}` is the project's own container port, which `emerson info` shows. Each
+project's container listens on a different port, so don't assume one.
 
 The page talks to that session through the Emerson JS library. There's no
 server to start, no `emerson run`, no build step and no npm package. Put the
@@ -23,13 +26,13 @@ The library's own docs are authoritative; read them before writing anything
 the map below doesn't cover:
 
 ```sh
-curl -s http://localhost:10314/lib/emerson.md                  # the guide
-curl -s http://localhost:10314/lib/types/session.d.ts          # Session, Device, readings
-curl -s http://localhost:10314/lib/types/index.d.ts            # everything exported
-curl -s http://localhost:10314/api/views/{project}             # what Franklin lists
+curl -s http://localhost:{port}/lib/emerson.md                  # the guide
+curl -s http://localhost:{port}/lib/types/session.d.ts          # Session, Device, readings
+curl -s http://localhost:{port}/lib/types/index.d.ts            # everything exported
+curl -s http://localhost:{port}/api/views/{project}             # what Franklin lists
 ```
 
-Use the [emerson skill](../emerson/SKILL.md) for `emerson ctl` to find what to
+Use the [emerson-init skill](../emerson-init/SKILL.md) for `emerson ctl` to find what to
 read. The JS names follow the [Python library](../emerson-python/SKILL.md)
 (`invoke_action` is `invokeAction`).
 
@@ -183,7 +186,7 @@ main();   // no top-level `return` in a module: wrap the body in a function
 1. `emerson start`, then `emerson ctl go`. Put the model in an interesting
    state first (for example `emerson ctl action /world/battery set_soc 80.0`).
 2. Make sure Franklin serves it:
-   `curl -s -o /dev/null -w '%{http_code}' http://localhost:10314/views/{project}/{token}/workspace/{file}.html`.
+   `curl -s -o /dev/null -w '%{http_code}' http://localhost:{port}/views/{project}/{token}/workspace/{file}.html`.
 3. Syntax-check the module: pull out the `<script type="module">` body and
    run `node --check view.mjs`.
 4. Load it in a real browser. Headless Chrome's `--dump-dom` and

@@ -1,5 +1,5 @@
 ---
-name: Emerson Python Library
+name: emerson-python
 description: Script the Emerson emulator directly via its Python bindings (the `emerson` module shipped in the `emerson-server` image, run from the host with `emerson run script.py`) instead of shelling out to individual `emerson ctl` commands. Use when the user wants a Python script or REPL against Emerson, mentions `import emerson`, `emerson run`, `attach_session`, `EmulatorController`, `Connection`, `Machine`, `Device`, or needs control flow (polling loops, conditionals, parsing broker/UART data) that a single `emerson ctl` call can't express.
 ---
 
@@ -9,7 +9,7 @@ The `emerson` package is a binding to the same engine `emerson ctl` drives,
 and it exposes more than `ctl` does: reverse stepping, broker subscriptions,
 snapshot bytes, `run_command_string`. Use it for control flow (poll until X,
 branch on state) or for many operations in one process. For one-off
-inspection, `emerson ctl` is simpler (see the [emerson skill](../emerson/SKILL.md)).
+inspection, `emerson ctl` is simpler (see the [emerson-init skill](../emerson-init/SKILL.md)).
 
 It exists only in the server's image; don't `pip install` it on the host.
 Write scripts in the project and run them from a directory containing them,

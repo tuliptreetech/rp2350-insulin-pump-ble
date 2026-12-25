@@ -30,7 +30,7 @@ def build(request):
 def pump(build):
     """A freshly booted pump running `build`, on an emulator session of its own."""
     with EmulatorController(default_host()).connect() as conn:
-        session_id = conn.run_project(PROJECT)
+        session_id = conn.start_session(PROJECT)
         try:
             with conn.attach(session_id) as machine:
                 p = Pump(machine, build)
@@ -41,9 +41,9 @@ def pump(build):
                     p.close()
         finally:
             try:
-                conn.stop_project(session_id)
+                conn.stop_session(session_id)
             except RuntimeError:
                 # A failure inside attach() can leave this Connection unusable;
                 # the session still has to go, or it stalls the next one.
                 with EmulatorController(default_host()).connect() as rescue:
-                    rescue.stop_project(session_id)
+                    rescue.stop_session(session_id)

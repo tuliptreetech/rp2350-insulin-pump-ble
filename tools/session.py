@@ -34,19 +34,19 @@ def main():
 
     with EmulatorController(default_host()).connect() as conn:
         if args.cmd == "start":
-            token = conn.run_project(PROJECT)
+            token = conn.start_session(PROJECT)
             try:
                 with conn.attach(token) as machine:
                     if args.soc is not None:
                         machine.get_device(BATTERY).invoke_action("set_soc", f"{args.soc:g}")
                     Pump(machine, args.build).boot()
             except BaseException:
-                conn.stop_project(token)
+                conn.stop_session(token)
                 raise
             print(token)
         else:
             for token in args.token:
-                conn.stop_project(token)
+                conn.stop_session(token)
                 print(f"stopped {token}")
 
 

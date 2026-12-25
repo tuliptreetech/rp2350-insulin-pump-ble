@@ -112,7 +112,6 @@
   # lead screw / (200 steps x 16 microsteps).
   - name: syringe
     native: syringe
-    driver: stepper
     ul_per_microstep: 0.5
 
   # The pump's rechargeable Li-ion battery and its USB supply. Both are
@@ -144,6 +143,8 @@
 # VSYS -> the ADC's VSYS/3 sense) is made by the model and must not be
 # restated here; `emerson ctl connections` shows the full set.
 signals:
+  # The stepper's shaft turns the syringe's lead screw.
+  - {source: /board/stepper, source_signal: shaft,        input: /world/syringe,           input_signal: drive}
   # The syringe drives the pressure sensor and the flow sensor.
   - {source: /world/syringe, source_signal: displacement, input: /MEM/adc/abp_pressure,      input_signal: displacement}
   - {source: /world/syringe, source_signal: flow,         input: /MEM/adc/abp_pressure,      input_signal: flow}
