@@ -25,8 +25,6 @@ body { margin: 0; background: var(--bg); color: var(--ink);
 main { max-width: 1200px; margin: 0 auto; padding: 16px; }
 header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 12px; }
 h1 { font-size: 18px; margin: 0; }
-.sub { color: var(--muted); }
-.pill { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 12px; }
 .tile { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
 .tile .k { color: var(--muted); font-size: 12px; }
@@ -46,8 +44,6 @@ button { cursor: pointer; }
 button:hover { border-color: var(--muted); }
 input[type=number] { width: 70px; }
 .sep { width: 1px; height: 24px; background: var(--border); }
-pre { margin: 0; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap;
-  word-break: break-all; color: var(--muted); max-height: 220px; overflow: auto; }
 .power { display: flex; align-items: center; gap: 14px; background: var(--panel); border: 1px solid var(--border);
   border-left: 6px solid var(--muted); border-radius: 8px; padding: 10px 14px; margin-bottom: 8px; }
 .power .icon { font-size: 26px; line-height: 1; width: 32px; text-align: center; }
@@ -56,15 +52,6 @@ pre { margin: 0; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
 .power.batt { border-left-color: var(--warn); }
 .power.chg  { border-left-color: var(--ok); }
 .power.usb  { border-left-color: var(--cell); }
-.alarms { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; background: var(--panel);
-  border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; }
-.alarms .lbl { color: var(--muted); font-size: 12px; margin-right: 4px; }
-.chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px;
-  font-size: 12px; font-weight: 600; border: 1px solid; }
-.chip small { font-weight: 400; opacity: .85; }
-.chip.stop { color: var(--cut); border-color: var(--cut); }
-.chip.warn { color: var(--warn); border-color: var(--warn); }
-.none { color: var(--ok); font-size: 13px; }
 #msg { color: var(--cut); font-size: 12px; }
 #msg:empty { display: none; }
 .feedbar { position: sticky; top: 0; z-index: 20; display: none; gap: 12px; align-items: flex-start;
@@ -85,8 +72,6 @@ body.stale main { opacity: .45; filter: grayscale(.7); transition: opacity .3s, 
 <main>
   <header>
     <h1>Pump battery</h1>
-    <span class="sub" id="build">connecting to the session…</span>
-    <span class="pill" id="state">?</span>
   </header>
 
   <div class="power" id="power">
@@ -100,15 +85,10 @@ body.stale main { opacity: .45; filter: grayscale(.7); transition: opacity .3s, 
     <div class="tile"><div class="k">Cell charge</div><div class="v" id="t_soc">–</div><div class="s" id="t_mah"></div></div>
     <div class="tile"><div class="k">Current</div><div class="v" id="t_ma">–</div><div class="s">+ charging, − draining</div></div>
     <div class="tile"><div class="k">Firmware says left</div><div class="v" id="t_left">–</div><div class="s" id="t_true"></div></div>
-    <div class="tile"><div class="k">VSYS (what the pump runs on)</div><div class="v" id="t_vsys">–</div><div class="s" id="t_steps"></div></div>
+    <div class="tile"><div class="k">VSYS (what the pump runs on)</div><div class="v" id="t_vsys">–</div></div>
   </div>
 
-  <div class="alarms" id="alarms"><span class="lbl">Active alarms</span><span class="none">–</span></div>
-
   <div class="controls">
-    <button data-cmd="go">▶ Go</button>
-    <button data-cmd="pause">❚❚ Pause</button>
-    <span class="sep"></span>
     <label>State of charge <input type="number" id="soc" min="0" max="100" value="30"> %</label>
     <button id="setsoc">Set</button>
     <button data-cmd="soc" data-arg="100">100 %</button>
@@ -147,10 +127,6 @@ body.stale main { opacity: .45; filter: grayscale(.7); transition: opacity .3s, 
       <canvas id="c_left"></canvas></div>
   </div>
 
-  <div class="grid" style="margin-top:8px">
-    <div class="card"><h2>Console (tty0)</h2><pre id="console"></pre></div>
-    <div class="card"><h2>Events</h2><pre id="events"></pre></div>
-  </div>
 </main>
 
 <script type="module">
@@ -158,20 +134,22 @@ body.stale main { opacity: .45; filter: grayscale(.7); transition: opacity .3s, 
  *
  *   - the cell:     terminal and open-circuit voltage, current, state of charge
  *                   (/world/battery: its `rail` and `current` signals, get_status, get_charge)
- *   - the firmware: its VSYS reading, its %, its "seconds left" estimate and its alarms,
- *                   parsed from the `[pump] t=...` status lines on tty0
+ *   - the firmware: its VSYS reading, its % and its "seconds left" estimate, parsed from
+ *                   the `[pump] t=...` status lines on tty0
  *
- * plotted against guest seconds. The gap between the two is the recall: the vulnerable build's
- * "left=" comes from an assumed current, not the measured one. The buttons drive the session:
- * go/pause, set the state of charge, plug or unplug USB, and set the bq25890's charge current (it
- * powers up at 2 A, which fills this 0.15 mAh cell in about a second; 64 mA, its lowest step,
- * takes about ten). */
+ * plotted over the last minute of guest time. The gap between the two is the recall: the vulnerable
+ * build's "left=" comes from an assumed current, not the measured one. Alarms, Bluetooth connections
+ * and boluses mark the charts. This page and the delivery view (pump.html) are shown together, so
+ * what isn't about the cell is only there: the clocks, the build and link state, active alarms, the
+ * event list and the console. The buttons set the state of charge, plug or unplug USB, and set the bq25890's
+ * charge current (it powers up at 2 A, which fills this 0.15 mAh cell in about a second; 64 mA, its
+ * lowest step, takes about ten). */
 import { attach } from "/lib/emerson.js";
 
 const BATTERY = "/world/battery", USB = "/world/usb", VSYS = "/board/vsys", CHARGER = "/MEM/i2c0/bq25890";
 const CHRG_STAT = ["not charging", "pre-charge", "fast charge", "charge done"];
-const POLL_MS = 500, KEEP = 4000;  // samples kept: about half an hour of wall time
-const STATUS = /\[pump\] t=(\d+)s batt=(\d+)\.(\d{3})V (\d+)% left=(\d+)s .*?steps=(\d+) alarms=(\S+) ble=(\S+) .*?build=(\S+)/;
+const POLL_MS = 500, WINDOW_S = 60;  // the charts show the last WINDOW_S guest seconds
+const STATUS = /\[pump\] t=\d+s batt=(\d+)\.(\d{3})V (\d+)% left=(\d+)s /;
 const OCV = /open circuit ([\d.]+) V/;
 const MARK = { alarm: "--cut", ble: "--ble", dose: "--dose" };
 // Console lines that mark the charts: [pattern, kind].
@@ -183,7 +161,7 @@ const EVENTS = [
   [/ALARM|SHUTDOWN/, "alarm"],
 ];
 
-let samples = [], events = [], fw = {}, consoleLines = [], lastT = -1;
+let samples = [], events = [], fw = {}, lastT = -1;  // events: [t, kind]
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
 const charts = {
@@ -200,9 +178,10 @@ function draw(id) {
   const g = cv.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,H);
   const L = 52, R = 8, T = 6, B = 20, pw = W-L-R, ph = H-T-B;
   g.font = "11px ui-monospace, Menlo, monospace"; g.fillStyle = css("--muted");
-  if (samples.length < 2) { g.fillText("no samples yet — press Go", L, T+ph/2); return; }
+  if (samples.length < 2) { g.fillText("no samples yet", L, T+ph/2); return; }
 
-  const t0 = samples[0].t, t1 = samples[samples.length-1].t || 1;
+  // Ends at the newest sample; from 0 to WINDOW_S during the first minute.
+  const t1 = Math.max(samples[samples.length-1].t, WINDOW_S), t0 = t1 - WINDOW_S;
   let lo = Infinity, hi = -Infinity;
   for (const s of samples) for (const [k,,sc] of cfg.series) {
     const v = s[k]; if (v == null) continue; const y = v*(sc||1); lo = Math.min(lo,y); hi = Math.max(hi,y);
@@ -213,7 +192,7 @@ function draw(id) {
   if (!isFinite(lo)) { lo = 0; hi = 1; }
   if (hi - lo < 1e-6) { hi += 1; lo -= 1; }
   const p = (hi-lo)*(cfg.pad||0.05); if (!cfg.fixed) { lo -= p; hi += p; }
-  const X = t => L + (t-t0)/Math.max(t1-t0,1e-6)*pw, Y = v => T + (1-(v-lo)/(hi-lo))*ph;
+  const X = t => L + (t-t0)/(t1-t0)*pw, Y = v => T + (1-(v-lo)/(hi-lo))*ph;
 
   // grid + y labels
   g.strokeStyle = css("--grid"); g.lineWidth = 1; g.textAlign = "right"; g.textBaseline = "middle";
@@ -228,8 +207,11 @@ function draw(id) {
     g.fillText(t.toFixed(0)+" s", X(t), T+ph+4);
   }
 
+  // the sample just before the window carries each line to the left edge; clip what sticks out
+  g.save(); g.beginPath(); g.rect(L,T,pw,ph); g.clip();
+
   // event markers: alarms dashed red; Bluetooth links and boluses solid
-  for (const [t, , kind] of events) {
+  for (const [t, kind] of events) {
     if (t < t0) continue;
     const x = Math.round(X(t)) + 0.5, col = css(MARK[kind] || "--cut");
     g.strokeStyle = col; g.lineWidth = 1; g.setLineDash(kind === "alarm" ? [3,3] : []);
@@ -248,15 +230,12 @@ function draw(id) {
     }
     g.stroke();
   }
+  g.restore();
 }
 
 const $ = id => document.getElementById(id);
 const fmtS = s => s == null ? "–" : s >= 120 ? (s/60).toFixed(1)+" min" : s.toFixed(0)+" s";
 const drawAll = () => Object.keys(charts).forEach(draw);
-
-// From the README's alarm table: which alarms stop delivery.
-const STOPS = new Set(["OCCLUSION","PRESSURE_SENSOR_FAULT","AIR_IN_LINE","DRIVER_FAULT",
-                       "BATTERY_CUTOFF","EMPTY_RESERVOIR"]);
 
 function power(s) {
   const el = $("power");
@@ -279,24 +258,8 @@ function power(s) {
   $("p_icon").textContent = icon; $("p_what").textContent = what; $("p_why").textContent = why;
 }
 
-function alarms() {
-  const list = fw.alarms && fw.alarms !== "none" ? fw.alarms.split(",") : [];
-  const box = $("alarms");
-  if (!fw.alarms) { box.innerHTML = '<span class="lbl">Active alarms</span><span class="none">–</span>'; return; }
-  if (!list.length) { box.innerHTML = '<span class="lbl">Active alarms</span><span class="none">✓ none</span>'; return; }
-  list.sort((a, b) => STOPS.has(b) - STOPS.has(a));
-  box.innerHTML = '<span class="lbl">Active alarms</span>' + list.map(a => STOPS.has(a)
-    ? `<span class="chip stop">⛔ ${a} <small>delivery stopped</small></span>`
-    : `<span class="chip warn">⚠ ${a} <small>warning</small></span>`).join("");
-}
-
 function tiles() {
   const s = samples[samples.length-1];
-  if (fw.build) $("build").textContent = `${fw.build} build · firmware t=${fw.t}s · ble=${fw.ble}`;
-  else $("build").textContent = "waiting for the firmware…";
-  $("console").textContent = consoleLines.join("\n");
-  $("events").textContent = events.map(([t,e]) => `${t.toFixed(1).padStart(7)} s  ${e}`).join("\n") || "none yet";
-  alarms();
   if (!s) return;
   $("t_v").textContent = s.v.toFixed(3)+" V";
   $("t_ocv").textContent = s.ocv != null ? `open circuit ${s.ocv.toFixed(3)} V` : "";
@@ -309,7 +272,6 @@ function tiles() {
   $("t_true").textContent = s.true_left != null ? `at the real draw: ${fmtS(s.true_left)} to empty` : "not draining";
   power(s);
   $("t_vsys").textContent = s.vsys != null ? s.vsys.toFixed(3)+" V" : "–";
-  $("t_steps").textContent = fw.steps != null ? `${fw.steps} steps delivered` : "";
 }
 
 // The banner: red, with the page dimmed, when the data stops; grey when the session is paused.
@@ -321,7 +283,7 @@ function banner(level, icon, what, why) {
   document.title = level === "err" ? `⚠ ${title}` : title;
 }
 
-function forget() { samples = []; events = []; fw = {}; consoleLines = []; lastT = -1; }
+function forget() { samples = []; events = []; fw = {}; lastT = -1; }
 
 async function main() {
   let m;
@@ -333,7 +295,7 @@ async function main() {
   }
   const batt = m.device(BATTERY), usb = m.device(USB), vsys = m.device(VSYS), charger = m.device(CHARGER);
 
-  // The firmware's console: its status lines, and its alarm and shutdown messages as events.
+  // The firmware's console: its status lines, and the lines that mark the charts.
   const dec = new TextDecoder();
   let buf = "";
   m.subscribeBroker("tty0", bytes => {
@@ -342,15 +304,13 @@ async function main() {
     for (let line of lines) {
       line = line.replace(/\r$/, "");
       if (!line) continue;
-      consoleLines = consoleLines.concat(line).slice(-12);
       const f = STATUS.exec(line);
       if (f) {
-        fw = { t: +f[1], mv: +f[2]*1000 + +f[3], pct: +f[4], left: +f[5], steps: +f[6],
-               alarms: f[7], ble: f[8], build: f[9] };
+        fw = { mv: +f[1]*1000 + +f[2], pct: +f[3], left: +f[4] };
       } else {
         for (const [re, kind] of EVENTS) {
           if (!re.test(line)) continue;
-          events.push([m.guestSeconds ?? lastT, line.replace(/^[*\s]+|[*\s]+$/g, ""), kind]);
+          events.push([m.guestSeconds ?? lastT, kind]);
           events = events.slice(-60);
           break;
         }
@@ -391,7 +351,7 @@ async function main() {
       fw_mv: fw.mv, fw_pct: fw.pct, fw_left: fw.left,
       usb: plugged, vsys: vs.value, chg,
     });
-    if (samples.length > KEEP) samples = samples.slice(-KEEP);
+    while (samples.length > 2 && samples[1].t < t - WINDOW_S) samples.shift();  // keeps one before the window
   }
 
   // Polls that fail, or one that hangs, mean the data has stopped.
@@ -405,7 +365,7 @@ async function main() {
         (hung ? "Franklin hasn't answered the last read. " : `${why}. `) +
         "If the session was stopped or replaced, open this view again from Franklin on the new one.");
     } else if (m.state && !m.isRunning()) {
-      banner("info", "❚❚", `Session ${m.state.toLowerCase()}: nothing new until it runs`, "press Go, or run 'emerson ctl go'");
+      banner("info", "❚❚", `Session ${m.state.toLowerCase()}: nothing new until it runs`, "run it from Franklin, or with 'emerson ctl go'");
     } else {
       banner(null);
     }
@@ -425,17 +385,13 @@ async function main() {
   setInterval(feed, 1000);
 
   let lastTick = null;
-  m.onState(({ state, tickCount }) => {
+  m.onState(({ tickCount }) => {
     if (lastTick != null && tickCount < lastTick) forget();  // a reset
     lastTick = tickCount;
-    $("state").textContent = state.name ?? state;
-    $("state").style.color = m.isRunning() ? css("--ok") : css("--muted");
   });
 
   // The controls. The page itself shows what changed, so only failures are reported.
   const commands = {
-    go: () => m.go(),
-    pause: () => m.pause(),
     soc: pct => batt.invokeAction("set_soc", Number(pct).toFixed(1)),
     usb: async () => {
       await usb.invokeAction(plugged ? "outage" : "restore");

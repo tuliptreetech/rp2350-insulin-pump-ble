@@ -25,6 +25,8 @@ body { margin: 0; background: var(--bg); color: var(--ink);
 main { max-width: 1200px; margin: 0 auto; padding: 16px; }
 header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 12px; }
 h1 { font-size: 18px; margin: 0; }
+.clocks { margin-left: auto; display: flex; gap: 20px; color: var(--muted); font-size: 12px; }
+.clocks b { color: var(--ink); font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; margin-left: 4px; }
 .sub { color: var(--muted); }
 .pill { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 12px; }
@@ -114,6 +116,7 @@ body.stale main { opacity: .45; filter: grayscale(.7); transition: opacity .3s, 
     <h1>Pump delivery</h1>
     <span class="sub" id="build">waiting for the firmware…</span>
     <span class="pill" id="state">?</span>
+    <div class="clocks"><span>Wall clock, unpaused <b id="k_wall">–</b></span><span>Pump clock <b id="k_pump">–</b></span></div>
   </header>
 
   <div class="status" id="status">
@@ -181,8 +184,6 @@ body.stale main { opacity: .45; filter: grayscale(.7); transition: opacity .3s, 
   <div class="alarms" id="alarms"><span class="lbl">Active alarms</span><span class="none">–</span></div>
 
   <div class="controls">
-    <div class="ctl"><div class="k">Session</div>
-      <div class="row"><button data-cmd="go">▶ Go</button><button data-cmd="pause">❚❚ Pause</button></div></div>
     <div class="ctl"><div class="k"><span>Line (ABP sees it)</span><b id="f_occ">–</b></div>
       <div class="row"><button data-cmd="occlude">Occlude</button><button data-cmd="unocclude">Clear</button></div></div>
     <div class="ctl"><div class="k"><span>Pressure sensor output</span><b id="f_pout">–</b></div>
@@ -252,6 +253,10 @@ body.stale main { opacity: .45; filter: grayscale(.7); transition: opacity .3s, 
  *                   "N steps, M mU delivered, flow sensor integrated X nL" line, bolus requests,
  *                   alarms raised and cleared
  *
+ * This page and the battery view (battery.html) are shown together. The clocks, the build and link state,
+ * active alarms, the event list and the console are only here; the cell is only there. The charts
+ * show the last minute of guest time.
+ *
  * The delivery chart has four cumulative lines, in units of insulin since the view started: what
  * was prescribed (basal rate x time, plus the boluses asked for), the STEP pulses the firmware
  * sent, how far the plunger actually moved, and what the flow sensor measured. On a healthy pump
@@ -271,7 +276,7 @@ const U_PER_STEP = 0.05;     // PUMP_MU_PER_STEP 50 mU
 const U_PER_UL = 0.1;        // U-100: 100 U/mL
 const VERIFY_MIN_STEPS = 8;
 
-const POLL_MS = 250, KEEP = 8000;  // samples kept: about half an hour of wall time
+const POLL_MS = 250, WINDOW_S = 60;  // the charts show the last WINDOW_S guest seconds
 
 const STATUS = /\[pump\] t=(?<t>\d+)s batt=\S+ \d+% left=\d+s res=(?<res>[\d.]+)U basal=(?<basal>[\d.]+)U\/h steps=(?<steps>\d+) alarms=(?<alarms>\S+) ble=(?<ble>\S+) .*?build=(?<build>\S+)/;
 const BANNER = /\[pump\] (?<build>\w+) build: basal (?<basal>\d+) mU\/h every (?<every>\d+)s.*?reservoir (?<res>\d+) mU/;
@@ -280,6 +285,7 @@ const BOLUS_REQ = /\[pump\] bolus requested: (\d+) mU/;
 const BASAL_SET = /\[pump\] basal rate set to (\d+) mU\/h/;
 const RAISED = /\*\*\* ALARM: (\w+) \*\*\*/;
 const CLEARED = /--- cleared: (\w+) ---/;
+const LINK = /\[ble\] ((?:connected|excessive connections: refusing) #\d+|disconnected.*)/;
 const SHUTDOWN = /\[pump\] SHUTDOWN: (.*)/;
 const COMMANDED = /\((\d+) microsteps commanded\)|\((\d+) of (\d+) commanded microsteps lost\)/;
 const SLIP = /slipping 1 in (\d+)/;
@@ -296,7 +302,7 @@ const STOPS = new Set(["OCCLUSION","PRESSURE_SENSOR_FAULT","AIR_IN_LINE","DRIVER
 
 const charts = {
   c_del:  { series: [["sched","--sched",true],["cmd","--cmd"],["plunger","--plunger"],["meas","--meas"]],
-            fmt: v => v.toFixed(2)+" U", zero: true },
+            fmt: v => v.toFixed(2)+" U", minSpan: 0.1 },
   c_psi:  { series: [["psi","--plunger"]], refs: [[8,"--cut"],[7,"--warn"]], fmt: v => v.toFixed(1), zero: true },
   c_flow: { series: [["flow","--plunger"]], fmt: v => v.toFixed(0), zero: true },
 };
@@ -308,7 +314,8 @@ function frame(cv) {
   g.font = "11px ui-monospace, Menlo, monospace"; g.fillStyle = css("--muted");
   return [g, W, H];
 }
-const span = () => [samples[0].t, Math.max(samples[samples.length-1].t, samples[0].t + 1)];
+// Ends at the newest sample; from 0 to WINDOW_S during the first minute.
+const span = () => { const t1 = Math.max(samples[samples.length-1].t, WINDOW_S); return [t1 - WINDOW_S, t1]; };
 
 function xAxis(g, X, t0, t1, y) {
   g.fillStyle = css("--muted"); g.textBaseline = "top";
@@ -321,7 +328,7 @@ function xAxis(g, X, t0, t1, y) {
 function draw(id) {
   const cfg = charts[id], [g, W, H] = frame($(id));
   const L = 56, R = 8, T = 6, B = 20, pw = W-L-R, ph = H-T-B;
-  if (samples.length < 2) { g.fillText("no samples yet — press Go", L, T+ph/2); return; }
+  if (samples.length < 2) { g.fillText("no samples yet", L, T+ph/2); return; }
   const [t0, t1] = span();
   let lo = Infinity, hi = -Infinity;
   for (const s of samples) for (const [k] of cfg.series) {
@@ -330,7 +337,7 @@ function draw(id) {
   for (const [v] of cfg.refs || []) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
   if (cfg.zero) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
   if (!isFinite(lo)) { lo = 0; hi = 1; }
-  if (hi - lo < 1e-6) hi = lo + (id === "c_del" ? 0.1 : 1);
+  hi = Math.max(hi, lo + (cfg.minSpan || 1));
   hi += (hi-lo)*0.05;
   const X = t => L + (t-t0)/(t1-t0)*pw, Y = v => T + (1-(v-lo)/(hi-lo))*ph;
 
@@ -340,6 +347,8 @@ function draw(id) {
     g.beginPath(); g.moveTo(L,y); g.lineTo(L+pw,y); g.stroke(); g.fillText(cfg.fmt(v), L-4, y);
   }
   xAxis(g, X, t0, t1, T+ph+4);
+  // the sample just before the window carries each line to the left edge; clip what sticks out
+  g.save(); g.beginPath(); g.rect(L,T,pw,ph); g.clip();
   if (last && last.shutdown && last.shutdown[0] >= t0) {   // the shutdown, as a line
     g.strokeStyle = css("--cut"); g.setLineDash([3,3]); const x = X(last.shutdown[0]);
     g.beginPath(); g.moveTo(x,T); g.lineTo(x,T+ph); g.stroke(); g.setLineDash([]);
@@ -357,6 +366,7 @@ function draw(id) {
     }
     g.stroke(); g.setLineDash([]);
   }
+  g.restore();
 }
 
 function drawLanes() {
@@ -367,7 +377,7 @@ function drawLanes() {
   const names = [...new Set((last.spans || []).filter(s => s[2] == null || s[2] >= t0).map(s => s[0]))];
   xAxis(g, X, t0, t1, H-B+4);
   if (!names.length) { g.textAlign = "left"; g.textBaseline = "middle"; g.fillStyle = css("--ok");
-    g.fillText("no alarms in this window", 8, (H-B)/2); return; }
+    g.fillText("no alarms in the last minute", 8, (H-B)/2); return; }
   const lh = Math.min(20, (H-T-B)/names.length);
   names.forEach((n, i) => {
     const y = T + i*lh, col = css(STOPS.has(n) ? "--cut" : "--warn");
@@ -375,7 +385,7 @@ function drawLanes() {
     const short = L < 150 && n.length > 11 ? n.slice(0,10)+"…" : n;
     g.fillText(short, L-6, y+lh/2);
     g.fillStyle = col;
-    for (const [name, a, b] of last.spans) if (name === n) {
+    for (const [name, a, b] of last.spans) if (name === n && (b == null || b >= t0)) {
       const x0 = X(a), x1 = X(b == null ? t1 : b);
       g.fillRect(x0, y+2, Math.max(2, x1-x0), lh-4);
     }
@@ -455,7 +465,8 @@ function mechanism(d, s) {
 
 function tiles(d) {
   const s = samples[samples.length-1], fw = d.fw || {}, md = d.model || {};
-  if (fw.build) $("build").textContent = `${fw.build} build · firmware t=${fw.t ?? "–"}s · ble=${fw.ble ?? "–"}`;
+  $("k_pump").textContent = s ? `${s.t.toFixed(1)} s` : "–";  // guest time, as on the charts and events
+  if (fw.build) $("build").textContent = `${fw.build} build · ble=${fw.ble ?? "–"}`;
   if (!s) return;
   const total = (fw.res0 || 300);
   $("t_res").textContent = U(total - (md.disp_ul || 0)/10);
@@ -470,7 +481,7 @@ function tiles(d) {
   const gap = s.sched - s.plunger;
   $("t_gap").textContent = U(gap);
   $("t_gap").classList.toggle("bad", gap > Math.max(0.15, (d.basal_u_h || 0) * (fw.every || 60) / 3600 * 1.5));
-  $("t_gapsub").textContent = `prescribed ${U(s.sched)} since t=${samples[0].t.toFixed(0)} s`;
+  $("t_gapsub").textContent = `prescribed ${U(s.sched)} since t=${d.since.toFixed(0)} s`;
   $("t_basal").textContent = d.basal_u_h != null ? `${d.basal_u_h.toFixed(2)} U/h` : "–";
   $("t_basalsub").textContent = d.basal_u_h != null
     ? `${(d.basal_u_h / 0.05 / 3600 * (fw.every || 60)).toFixed(1)} steps per ${fw.every || 60} s burst` : "";
@@ -503,6 +514,7 @@ function clear() {
     schedU: 0,            // prescribed since the view started: basal x time + boluses asked
     measNl: 0,            // the flow sensor's integrals, summed
     base: null,           // [commanded steps, plunger uL] at the first sample
+    since: 0,             // when that was, guest seconds
     shutdown: null,       // [t, why]
     injected: {},         // faults set from this page that the models don't report back
     model: {},
@@ -557,6 +569,8 @@ function line(text, t) {
     openSpan(m[1], t); event(t, `ALARM ${m[1]}`);
   } else if ((m = CLEARED.exec(text))) {
     closeSpan(m[1], t); event(t, `cleared ${m[1]}`);
+  } else if ((m = LINK.exec(text))) {
+    event(t, `Bluetooth ${m[1]}`);
   } else if ((m = SHUTDOWN.exec(text))) {
     st.shutdown = [t, m[1]]; event(t, `SHUTDOWN: ${m[1]}`);
   }
@@ -584,7 +598,7 @@ async function backfill(token) {
 
 function snapshot() {
   return {
-    fw: st.fw, bursts: st.bursts.slice(-40), events: st.events.slice(-40), spans: st.spans,
+    fw: st.fw, since: st.since, bursts: st.bursts.slice(-40), events: st.events.slice(-40), spans: st.spans,
     basal_u_h: st.basalMuH != null ? st.basalMuH / 1000 : null, model: st.model,
     shutdown: st.shutdown, console: st.console, state: session?.state ?? "?",
   };
@@ -601,6 +615,28 @@ function feedbar(level, icon, what, why) {
 }
 
 let session = null;
+
+// The wall clock: real seconds the session has spent running, pauses left out. Emerson keeps no
+// record of pauses, so it starts from the pump clock (which only moves while the session runs, at
+// about real time) and counts from there. "~" marks a start that wasn't at zero: an estimate.
+let wall = null;   // { ms: counted so far, since: when the current run began or null, approx }
+function wallStart(running, seconds) {
+  if (seconds != null) wall = { ms: seconds * 1000, since: running ? Date.now() : null, approx: seconds >= 1 };
+}
+function wallState(running) {   // Franklin reports a pause or a resume up to about a second late
+  const now = Date.now();
+  if (!wall) return;
+  if (running && wall.since == null) {
+    wall.since = now;
+  } else if (!running && wall.since != null) {
+    wall.ms += now - wall.since; wall.since = null;
+  }
+}
+setInterval(() => {
+  if (!wall) return;
+  const ms = wall.ms + (wall.since == null ? 0 : Date.now() - wall.since);
+  $("k_wall").textContent = `${wall.approx ? "~" : ""}${(ms / 1000).toFixed(1)} s`;
+}, 250);
 
 async function main() {
   let m;
@@ -654,7 +690,7 @@ async function main() {
     for (const l of pending.splice(0)) line(l, t);
     if (t === st.lastT && st.samples.length) return; // paused: nothing new
     const md = await models();
-    if (st.base == null) st.base = [md.commanded || 0, md.disp];
+    if (st.base == null) { st.base = [md.commanded || 0, md.disp]; st.since = t; }
     else if (st.basalMuH != null && st.lastT >= 0) st.schedU += st.basalMuH / 1000 * (t - st.lastT) / 3600;
     st.lastT = t;
     st.samples.push({
@@ -664,7 +700,7 @@ async function main() {
       meas: st.measNl / 1000 * U_PER_UL,
       flow: md.flow, psi: md.psi,
     });
-    if (st.samples.length > KEEP) st.samples.splice(0, st.samples.length - KEEP);
+    while (st.samples.length > 2 && st.samples[1].t < t - WINDOW_S) st.samples.shift();  // keeps one before the window
     samples = st.samples;
     st.model = { disp_ul: md.disp, commanded: md.commanded, lost: md.lost, code: md.code, faults: md.faults };
   }
@@ -680,7 +716,7 @@ async function main() {
         (hung ? "Franklin hasn't answered the last read. " : `${why}. `) +
         "If the session was stopped or replaced, open this view again from Franklin on the new one.");
     } else if (m.state && !m.isRunning()) {
-      feedbar("info", "❚❚", `Session ${m.state.toLowerCase()}: nothing new until it runs`, "press Go, or run 'emerson ctl go'");
+      feedbar("info", "❚❚", `Session ${m.state.toLowerCase()}: nothing new until it runs`, "run it from Franklin, or with 'emerson ctl go'");
     } else {
       feedbar(null);
     }
@@ -695,9 +731,16 @@ async function main() {
   });
   setInterval(feed, 1000);
 
+  // Asked for now: the time in the first status can be a second or more old.
+  const at = await m.guestTime().catch(() => null);
+  wallStart(m.isRunning(), at?.seconds ?? m.guestSeconds);
+
   let lastTick = null;
-  m.onState(({ state, tickCount }) => {
-    if (lastTick != null && tickCount < lastTick) clear();  // a reset
+  m.onState(({ state, tickCount, seconds }) => {
+    const rewound = lastTick != null && tickCount < lastTick;  // a reset
+    if (rewound) clear();
+    if (rewound) wallStart(m.isRunning(), seconds);
+    else wallState(m.isRunning());
     lastTick = tickCount;
     $("state").textContent = state.name ?? state;
     $("state").style.color = m.isRunning() ? css("--ok") : css("--muted");
@@ -706,8 +749,6 @@ async function main() {
   // The buttons. The page itself shows what changed, so only failures are reported.
   const act = (path, verb, args) => () => dev[path].invokeAction(verb, args);
   const commands = {
-    go: () => m.go(),
-    pause: () => m.pause(),
     occlude: act(PRESSURE, "set_occluded", "true"),
     unocclude: act(PRESSURE, "set_occluded", "false"),
     pressure_fault: a => dev[PRESSURE].invokeAction("set_output_fault", a),

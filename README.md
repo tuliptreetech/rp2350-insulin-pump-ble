@@ -343,9 +343,10 @@ session's views and runs it against that session, with nothing else to start.
 Twice a second it reads the cell (`/world/battery`: voltage, open-circuit
 voltage, current, state of charge), USB, VSYS and the charger's status, and
 puts them next to what the firmware's `[pump]` status lines on tty0 say it
-thinks: its VSYS reading, its %, its `left=` and its alarms. The gap between
-the two `left` curves is the recall. Its buttons run and pause the session,
-set the state of charge, plug and unplug USB, and set the charger's current.
+thinks: its VSYS reading, its % and its `left=`. The gap between the two `left`
+curves is the recall. The charts show the last minute of pump time, marked with
+alarms, Bluetooth connections and boluses. Its buttons set the
+state of charge, plug and unplug USB, and set the charger's current.
 To open it on a session that Franklin isn't showing (one `ble_scenario.sh`
 started), go to
 `http://localhost:10314/views/rp2350w/<token>/workspace/battery.html`.
@@ -359,7 +360,19 @@ reads the models: the plunger's displacement and flow (`/world/syringe`), the
 STEP pulses the DRV8825 counted and the microsteps it lost to slip, line
 pressure, and the flow sensor's air flag. It puts them next to what the
 firmware's console says: reservoir, basal rate, each burst's flow-sensor
-integral, bolus requests, and alarms.
+integral, bolus requests, and alarms. The charts show the last minute of pump
+time, the same minute as the battery view's.
+
+The two views are meant to be open together, so neither repeats the other. The
+wall and pump clocks, the build, the Bluetooth link state, active alarms, the
+event list and the console are only on this one. The pump clock is the
+emulated pump's time, the seconds on every chart. The wall clock is the real
+seconds the session has spent running, pauses left out, so the gap between the
+two is how far the emulator is from real time. Emerson keeps no record of
+pauses, so a view opened part-way starts its wall clock from the pump clock and
+marks it `~`, a few seconds low because booting runs slower than real time. Open
+the view before the session first runs to count from zero, to within about a
+second per pause.
 
 - **Mechanism:** the syringe drawn at the model's plunger position, with the
   faults in force (clamp, bubble, nFAULT, slip) marked on it.
